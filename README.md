@@ -75,7 +75,7 @@ cargo test --locked
 cargo build --release --locked
 ```
 
-Version 0.25 passed exact-source CI and package verification on Windows, macOS and Linux. Windows native editing/save/reopen workflows were visually verified; macOS/Linux manual desktop interaction remains unverified. See [getting started](docs/getting-started.md) and [platform development notes](docs/development.md).
+PeerBrush 0.5.0 is unreleased development work. Its candidate passed the essential release gate on Windows, macOS and Linux; native desktop acceptance is tracked in the [0.5 checklist](BACKLOG.md#05-owner-checklist). See [getting started](docs/getting-started.md) and [platform development notes](docs/development.md).
 
 ## Connect an AI agent
 

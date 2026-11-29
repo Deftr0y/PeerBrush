@@ -292,6 +292,16 @@ pub(crate) fn duplicate_selection_index(
         .unwrap_or(at)
 }
 
+/// Topmost sibling of the clipping unit containing `at`. Whole-layer copies go
+/// above the unit so clipped layers stay directly above their base.
+pub(crate) fn clipping_unit_top(doc: crate::engine::view::DocumentView<'_>, at: usize) -> usize {
+    let layer = doc.layer(at).unwrap();
+    let base = layer.clip_to().unwrap_or(layer.id());
+    doc.layers()
+        .position(|l| l.parent() == layer.parent() && (l.id() == base || l.clip_to() == Some(base)))
+        .unwrap_or(at)
+}
+
 fn duplicate_selected_pixels(doc: &mut Document, target: &str, mask: bool) -> Result<Vec<String>, String> {
     if doc.selection.is_none() {
         return duplicate(doc, &[target.into()]);
@@ -346,7 +356,8 @@ fn duplicate_selected_pixels(doc: &mut Document, target: &str, mask: bool) -> Re
     Ok(vec![created])
 }
 
-/// Duplicate each root immediately above its original, retaining its original parent.
+/// Duplicate each root immediately above its original (or its clipping unit),
+/// retaining its original parent.
 pub fn duplicate(doc: &mut Document, ids: &[String]) -> Result<Vec<String>, String> {
     duplicate_with_ids(doc, ids, None)
 }
@@ -393,45 +404,24 @@ pub(crate) fn duplicate_with_ids(
     }
     let root_ids = checked_duplicate_ids((&*doc).into(), snapshot.roots.iter().map(String::as_str), requested)?;
     let (clones, created) = cloned(&snapshot, None, true, root_ids);
+    // `cloned` emits each root's subtree contiguously, in root order.
+    let mut blocks = HashMap::<&str, Vec<Layer>>::new();
+    let mut root = 0;
+    for layer in clones {
+        if created.get(root + 1) == Some(&layer.id) {
+            root += 1;
+        }
+        let at = doc.layers.iter().position(|l| l.id == snapshot.roots[root]).unwrap();
+        let anchor = &doc.layers[clipping_unit_top((&*doc).into(), at)].id;
+        blocks.entry(anchor.as_str()).or_default().push(layer);
+    }
     let mut draft = doc.clone();
-    let at = doc
-        .layers
-        .iter()
-        .position(|l| snapshot.roots.contains(&l.id))
-        .unwrap();
-    if snapshot.layers.iter().any(|l| l.clip_to.is_some()) {
-        draft.layers.splice(at..at, clones);
-    } else {
-        let mut forest = HashMap::new();
-        for (old, new) in snapshot.roots.iter().zip(&created) {
-            let mut ids = HashSet::from([new.clone()]);
-            loop {
-                let n = ids.len();
-                for l in &clones {
-                    if l.parent.as_ref().is_some_and(|p| ids.contains(p)) {
-                        ids.insert(l.id.clone());
-                    }
-                }
-                if ids.len() == n {
-                    break;
-                }
-            }
-            forest.insert(
-                old.as_str(),
-                clones
-                    .iter()
-                    .filter(|l| ids.contains(&l.id))
-                    .cloned()
-                    .collect::<Vec<_>>(),
-            );
+    draft.layers.clear();
+    for l in &doc.layers {
+        if let Some(block) = blocks.remove(l.id.as_str()) {
+            draft.layers.extend(block)
         }
-        draft.layers.clear();
-        for l in &doc.layers {
-            if let Some(block) = forest.remove(l.id.as_str()) {
-                draft.layers.extend(block)
-            }
-            draft.layers.push(l.clone());
-        }
+        draft.layers.push(l.clone());
     }
     commit(doc, draft)?;
     Ok(created)

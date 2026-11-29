@@ -12,6 +12,7 @@ Unreleased. These notes describe source changes on `version/0.5`. Candidate veri
 
 - Adjustment layers have a dedicated stack icon and a consistent default name. Existing names and names supplied when creating a layer are preserved.
 - Right-click a layer or folder and choose **Color** for presets or a custom RGB color. The custom picker previews the accent on the layer row and applies it with one undo step. Cyan and custom colors are preserved in PeerBrush editable sources.
+- Duplicating several layers and folders keeps each copy directly above its original, including when the selection spans folders or contains clipped layers.
 - Copy followed by Paste during a selection edit waits for the selected pixels to be copied and confirms that the clipboard still contains that copy.
 - Folder icons show rendered contents. New paint layers go inside a selected folder or immediately above the selected layer in its current folder. Hidden layer rows are darker.
 - Arrow keys nudge by one document pixel in Move. Rotate and Scale use fine increments, and Free Transform shows the draft before applying it.

@@ -174,19 +174,17 @@ pub(super) fn prepare(edit: CapturedEdit, check: &dyn Fn() -> Result<()>) -> Res
             }
             fresh_details(layer, base.budget(), &checked)?;
         }
-        let block = forest
-            .nodes()
-            .any(|i| base.core.metadata.layers[i].clip_to.is_some());
-        let first = forest.roots().min().ok_or("Duplicate roots missing")?;
+        let mut anchor = [usize::MAX; 100];
+        for root in forest.roots() {
+            anchor[root] = crate::layer_clipboard::clipping_unit_top(base.into(), root);
+        }
         let mut order = [0; 100];
         let mut out = 0;
         for i in 0..n {
-            if (block && i == first) || (!block && forest.is_root(i)) {
-                for (j, &root) in roots[..count].iter().enumerate() {
-                    if block || root == i {
-                        order[out] = n + j;
-                        out += 1;
-                    }
+            for (j, &root) in roots[..count].iter().enumerate() {
+                if anchor[root] == i {
+                    order[out] = n + j;
+                    out += 1;
                 }
             }
             order[out] = i;

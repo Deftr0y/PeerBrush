@@ -105,8 +105,16 @@ fn duplicate_native_forest_preserves_sources_remaps_ids_and_matches_rendered_his
             (
                 vec!["B", "A", "a_base", "A"],
                 vec![
-                    "b_child", "outer", "a_clip", "a_base", "A copy", "a_clip", "a_base", "B copy",
-                    "b_child", "A", "B", "outside",
+                    "b_child", "outer", "a_clip", "a_base", "A copy", "a_clip", "a_base", "A",
+                    "B copy", "b_child", "B", "outside",
+                ],
+            ),
+            // A clipped forest must not pull copies from other folders to its position.
+            (
+                vec!["A", "b_child"],
+                vec![
+                    "b_child copy", "b_child", "outer", "a_clip", "a_base", "A copy", "a_clip",
+                    "a_base", "A", "B", "outside",
                 ],
             ),
             (
