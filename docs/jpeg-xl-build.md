@@ -132,6 +132,13 @@ CMake `4.5.0` with Clang `21.0.0` and Ninja `1.13.2`
 macOS now also accepts exactly `4.5.0`. Exact-head CI must still establish
 compilation and codec/application acceptance.
 
+macOS image `20261123.0526.1` then moved to CMake `4.5.1`, still with Clang
+`21.0.0` and Ninja `1.13.2`
+([inventory](https://github.com/actions/runner-images/blob/macos-26-arm64/20261123.0526/images/macos/macos-26-arm64-Readme.md)).
+[Kitware's 4.5.1 notes](https://cmake.org/cmake/help/v4.5/release/4.5.html)
+only revert a `FindCUDAToolkit` target change, which this build does not use.
+macOS now also accepts exactly `4.5.1`.
+
 The macOS 15 Apple Silicon upgrade test uses Apple Clang 17.0.0, CMake 4.4.4
 and Ninja 1.13.2 from its [hosted image](https://github.com/actions/runner-images/blob/macos-15-arm64/20261028.0489/images/macos/macos-15-arm64-Readme.md).
 The macOS 26 release producer still requires Clang 21.0.0.
