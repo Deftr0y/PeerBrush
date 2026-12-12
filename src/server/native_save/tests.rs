@@ -2253,6 +2253,33 @@ fn native_save_as_updates_the_name_once_and_retains_redo_and_future_history() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn full_native_backup_folder_requires_a_different_save_directory() {
+    with_document(16, |shared, directory, expected| {
+        let versions = directory.join(".peerbrush-versions");
+        fs::create_dir_all(&versions).unwrap();
+        let backup = versions.join("previous.psd");
+        let limit = crate::file_safety::NATIVE_FILE_BYTES;
+        fs::File::create_new(&backup).unwrap().set_len(limit).unwrap();
+        let blocked = directory.join("New.psd");
+        assert_eq!(
+            super::super::save(shared, &blocked).unwrap_err(),
+            crate::file_safety::PREVIOUS_SAVE_STORE_FULL
+        );
+        assert!(!blocked.exists());
+        assert!(shared.lock().unwrap().path.is_none());
+        let other = directory.join("Other");
+        fs::create_dir(&other).unwrap();
+        let fresh = other.join("New.psd");
+        super::super::save(shared, &fresh).unwrap();
+        let saved = psd::decode(&fs::read(fresh).unwrap()).unwrap();
+        assert_eq!(saved.bit_depth, 16);
+        assert_eq!(saved.layers[0].pixels.get16(1, 1), expected);
+        assert_eq!(fs::metadata(backup).unwrap().len(), limit);
+    });
+}
+
+#[test]
 fn native_existing_save_as_requires_explicit_replacement_consent() {
     for depth in [8, 16] {
         with_document(depth, |shared, directory, _| {

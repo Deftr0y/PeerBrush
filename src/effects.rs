@@ -221,6 +221,14 @@ pub fn defaults(kind: &str) -> Value {
         _ => json!({}),
     }
 }
+pub(crate) fn new_layer_effect_defaults(kind: &str) -> Value {
+    let mut settings = defaults(kind);
+    if kind == "stroke" {
+        // Outside strokes on full-canvas opaque artwork are clipped by the canvas.
+        settings["position"] = json!("inside");
+    }
+    settings
+}
 pub fn number(v: &Value, key: &str, default: f32) -> f32 {
     v[key]
         .as_f64()
@@ -741,64 +749,50 @@ pub(crate) fn validate_target(layer: &Layer) -> Result<(), String> {
     Ok(())
 }
 pub fn invalidate(doc: &mut Document, commands: &[Value]) {
-    let mut changed = HashSet::new();
-    for c in commands {
-        if c["op"].as_str().is_some_and(|op| op.starts_with("filter.")) {
+    let mut targets = HashSet::new();
+    let mut all = false;
+    let mut groups = false;
+    for command in commands {
+        let op = command["op"].as_str().unwrap_or("");
+        if op == "selection" || op.starts_with("filter.") {
             continue;
         }
-        if c["op"] == "selection" {
-            continue;
-        }
-        // Adjustment inputs depend on preceding composited siblings, including clipped units.
-        changed.extend(
-            doc.layers
-                .iter()
-                .filter(|l| l.kind == "adjustment")
-                .map(|l| l.id.clone()),
+        let Some(target) = command["layer"].as_str() else {
+            all = true;
+            break;
+        };
+        targets.insert(target);
+        groups |= matches!(
+            op,
+            "layer.reorder" | "layer.parent" | "layer.delete" | "layer.merge"
+                | "layer.duplicate" | "layer.duplicate_selection" | "layer.paste"
+                | "group.create_selected" | "image.place"
         );
-        if let Some(target) = c["layer"].as_str() {
-            changed.insert(target.to_owned());
-            let mut parent = doc
-                .layers
-                .iter()
-                .find(|l| l.id == target)
-                .and_then(|l| l.parent.clone());
-            while let Some(p) = parent {
-                changed.insert(p.clone());
-                parent = doc
-                    .layers
-                    .iter()
-                    .find(|l| l.id == p)
-                    .and_then(|l| l.parent.clone());
+    }
+    if !all && targets.is_empty() {
+        return;
+    }
+    // Every adjustment reads a backdrop. Structural edits can affect both
+    // old and new folders. Other edits only need the target's ancestors.
+    if !all && !groups {
+        for layer in &doc.layers {
+            if targets.contains(layer.id.as_str()) {
+                let mut parent = layer.parent.as_deref();
+                while let Some(id) = parent {
+                    if !targets.insert(id) {
+                        break;
+                    }
+                    parent = doc.layers.iter().find(|l| l.id == id).and_then(|l| l.parent.as_deref());
+                }
             }
-        } else {
-            changed.extend(doc.layers.iter().map(|l| l.id.clone()));
-        }
-        if [
-            "layer.reorder",
-            "layer.parent",
-            "layer.delete",
-            "layer.merge",
-            "layer.duplicate",
-            "layer.duplicate_selection",
-            "layer.paste",
-            "group.create_selected",
-            "image.place",
-        ]
-        .contains(&c["op"].as_str().unwrap_or(""))
-        {
-            changed.extend(
-                doc.layers
-                    .iter()
-                    .filter(|l| l.kind == "group")
-                    .map(|l| l.id.clone()),
-            );
         }
     }
-    for l in &mut doc.layers {
-        if changed.contains(&l.id) {
-            l.effect_key = id();
-        }
+    let changed: Vec<_> = doc.layers.iter().enumerate().filter_map(|(i, layer)| {
+        (all || layer.kind == "adjustment" || groups && layer.kind == "group"
+            || targets.contains(layer.id.as_str())).then_some(i)
+    }).collect();
+    for i in changed {
+        doc.layers[i].effect_key = id();
     }
 }
 pub fn prepare(
@@ -845,15 +839,9 @@ pub(crate) fn prepare_checked(
         }
         let bytes = match l.kind.as_str() {
             "fill" => crate::render::rgba(l.pixels.width, l.pixels.height, check, |_, _| l.color)?,
-            "group" => {
+            "group" | "adjustment" => {
                 let plan = crate::compositor::Plan::new(doc, masks, &out);
-                let group = plan.group(Some(&l.id));
-                crate::render::rgba(w, h, check, |x, y| plan.sample(group, x as i32, y as i32))?
-            }
-            "adjustment" => {
-                crate::render::rgba(w, h, check, |x, y| {
-                    crate::compositor::adjustment_input(doc, i, x as i32, y as i32, masks, &out)
-                })?
+                crate::render::rgba(w, h, check, |x, y| plan.effect_input(i, x as i32, y as i32))?
             }
             _ => l.pixels.rgba(),
         };

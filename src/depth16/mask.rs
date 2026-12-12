@@ -35,18 +35,7 @@ pub(crate) fn regional(
     if output[0] >= output[2] || output[1] >= output[3] {
         return Ok(Some(result));
     }
-    let work = crate::preview::regions::window(
-        output,
-        crate::preview::regions::mask_reach(mask),
-        width,
-        height,
-    );
-    let mut cropped = mask.clone();
-    for step in &mut cropped.steps {
-        if step.kind == "paint" {
-            step.pixels = crate::preview::regions::crop(&step.pixels, work, check)?;
-        }
-    }
+    let (work, cropped) = crate::preview::regions::mask_window(mask, output, width, height, check)?;
     let image = evaluate_checked(
         &cropped,
         (work[2] - work[0]) as u32,
@@ -57,11 +46,16 @@ pub(crate) fn regional(
     if let Some(constant) = destination.constant.take() {
         destination.words = vec![constant; width as usize * height as usize];
     }
+    let len = (output[2] - output[0]) as usize;
     for y in output[1]..output[3] {
         check()?;
-        for x in output[0]..output[2] {
-            destination.words[y as usize * width as usize + x as usize] =
-                image.get(x - work[0], y - work[1]);
+        let to = y as usize * width as usize + output[0] as usize;
+        let row = &mut destination.words[to..to + len];
+        if let Some(value) = image.constant {
+            row.fill(value);
+        } else {
+            let from = (y - work[1]) as usize * image.width as usize + (output[0] - work[0]) as usize;
+            row.copy_from_slice(&image.words[from..from + len]);
         }
     }
     Ok(Some(result))
@@ -199,7 +193,7 @@ fn evaluate_checked(
     check()?;
     let count = width as usize * height as usize;
     if count as u64 * 2 > MASK_BUDGET {
-        return Err("Native16 spatial mask exceeds the128 MiB mask budget".into());
+        return Err("Native16 spatial mask exceeds the 128 MiB mask budget".into());
     }
     let constant = uniform(mask);
     let mut values = vec![65535u16; if constant { 1 } else { count }];

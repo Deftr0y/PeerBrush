@@ -13,7 +13,7 @@ from sparkle_upgrade_evidence import BASELINE_VERSION, TARGET_VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
 PATCH = 'scripts/sparkle-baseline.patch'
-SHA256 = '6aa80a030ba2c96dbf4dddb55c8a8c60936e158fef3c9257815010b2c760e100'
+SHA256 = '67bbe4f7143db2cca827a348e6285ec5a7352f6be9e03ced5b85e979cdff705c'
 FILES = {'Cargo.toml', 'Cargo.lock', 'src/sparkle/discovery.rs', 'src/sparkle/macos.rs', 'scripts/package.py'}
 
 

@@ -86,10 +86,10 @@ pub fn validate_budget(doc: &Document) -> Result<(), String> {
         }
     }
     if colors > COLOR_BUDGET {
-        return Err("Native16 derived color images exceed the128 MiB effect budget".into());
+        return Err("Native16 derived color images exceed the 128 MiB effect budget".into());
     }
     if masks > MASK_BUDGET {
-        return Err("Native16 spatial masks exceed the128 MiB mask budget".into());
+        return Err("Native16 spatial masks exceed the 128 MiB mask budget".into());
     }
     Ok(())
 }
@@ -114,7 +114,7 @@ pub fn mask_value_prepared(
 }
 pub fn mask_image(doc: &Document, index: usize) -> Result<Option<Arc<Image16>>, String> {
     validate_budget(doc)?;
-    mask::image(doc.layers.get(index).ok_or("Unknown16-bit mask layer")?)
+    mask::image(doc.layers.get(index).ok_or("Unknown 16-bit mask layer")?)
 }
 #[derive(Default)]
 struct ColorCache {
@@ -205,16 +205,11 @@ pub(crate) fn prepare_with_masks_checked(
             "group" | "adjustment" => {
                 let plan = Plan16::with_prepared(doc, masks, &out);
                 check_size(width, height)?;
-                let group = plan.group(Some(&layer.id));
                 Image16 {
                     width,
                     height,
                     words: crate::render::rgba(width, height, check, |x, y| {
-                        if layer.kind == "group" {
-                            plan.sample(group, x as i32, y as i32)
-                        } else {
-                            plan.adjustment_input(index, x as i32, y as i32)
-                        }
+                        plan.effect_input(index, x as i32, y as i32)
                     })?,
                 }
             }
@@ -291,9 +286,9 @@ pub(crate) fn render_crop_checked(
 ) -> Result<Image16, String> {
     check()?;
     let width = u32::try_from(i64::from(rect[2]) - i64::from(rect[0]))
-        .map_err(|_| "Invalid16-bit render rectangle")?;
+        .map_err(|_| "Invalid 16-bit render rectangle")?;
     let height = u32::try_from(i64::from(rect[3]) - i64::from(rect[1]))
-        .map_err(|_| "Invalid16-bit render rectangle")?;
+        .map_err(|_| "Invalid 16-bit render rectangle")?;
     check_size(width, height)?;
     if crate::filters::active(doc) {
         let image = crate::filters::prepare16_checked(doc, check)?;
@@ -321,7 +316,7 @@ pub fn full_composite(doc: &Document) -> Result<Image16, String> {
     render(doc)
 }
 pub fn layer_image(doc: &Document, index: usize) -> Result<Image16, String> {
-    let layer = doc.layers.get(index).ok_or("Unknown16-bit color layer")?;
+    let layer = doc.layers.get(index).ok_or("Unknown 16-bit color layer")?;
     let plan = Plan16::new(doc)?;
     let (width, height) = (layer.pixels.width, layer.pixels.height);
     check_size(width, height)?;
@@ -428,7 +423,7 @@ fn preview_impl<T>(
             return Ok((width, height, PreviewPixels::Gpu(words), rect));
         }
     }
-    let plan = Plan16::with_prepared(doc, &masks, &colors);
+    let plan = Plan16::from_images(doc, masks, colors);
     check_size(width, height)?;
     let pixels = render(width, height, &|x, y| {
         let sx = rect[0] + (x as f64 / scale) as i32;

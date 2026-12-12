@@ -1,4 +1,5 @@
 //! Shared straight-alpha composition with clipping and backdrop-aware folders.
+pub(crate) mod layout;
 pub(crate) mod native;
 pub(crate) mod region;
 use crate::{
@@ -8,6 +9,7 @@ use crate::{
     psd::{blend_channels, blend_ranges::{self, Ranges}},
     raster::{blend, fill_blend::SpecialFill, Pixel},
 };
+use layout::{Kind, Layout};
 use std::sync::Arc;
 type Masks = [Option<Arc<GrayMask>>];
 type Colors = [Option<Arc<Image>>];
@@ -242,7 +244,8 @@ pub(crate) fn sample_group(
 ) -> Pixel {
     below(doc, parent, 0, x, y, masks, colors)
 }
-pub(crate) fn adjustment_input(
+#[cfg(test)]
+fn adjustment_input(
     doc: &Document,
     index: usize,
     x: i32,
@@ -283,6 +286,7 @@ pub(crate) fn adjustment_input(
     }
 }
 
+#[cfg(test)]
 fn group_backdrop(
     doc: &Document,
     parent: Option<&str>,
@@ -319,22 +323,30 @@ fn group_backdrop(
 /// Prepare lower sibling subtrees before an adjustment that reads their backdrop.
 /// A depth-only sort cannot honor dependencies across pass-through boundaries.
 pub(crate) fn effect_order(doc: &Document) -> Vec<usize> {
-    fn visit(doc: &Document, parent: Option<&str>, out: &mut Vec<usize>) {
-        for (i, layer) in doc
-            .layers
-            .iter()
-            .enumerate()
-            .rev()
-            .filter(|(_, l)| l.parent.as_deref() == parent)
-        {
+    if doc.layers.iter().all(|layer| layer.parent.is_none()) {
+        return (0..doc.layers.len()).rev().collect();
+    }
+    use std::collections::HashMap;
+    fn visit(
+        doc: &Document,
+        children: &HashMap<Option<&str>, Vec<usize>>,
+        parent: Option<&str>,
+        out: &mut Vec<usize>,
+    ) {
+        for &i in children.get(&parent).into_iter().flatten().rev() {
+            let layer = &doc.layers[i];
             if layer.kind == "group" {
-                visit(doc, Some(&layer.id), out);
+                visit(doc, children, Some(&layer.id), out);
             }
             out.push(i);
         }
     }
+    let mut children = HashMap::<_, Vec<_>>::new();
+    for (i, layer) in doc.layers.iter().enumerate() {
+        children.entry(layer.parent.as_deref()).or_default().push(i);
+    }
     let mut out = Vec::with_capacity(doc.layers.len());
-    visit(doc, None, &mut out);
+    visit(doc, &children, None, &mut out);
     out
 }
 
@@ -381,14 +393,9 @@ pub fn validate_clipping(doc: &Document) -> Result<(), String> {
             }
         }
         if let Some(id) = &l.clip_to {
-            let siblings: Vec<_> = doc
-                .layers
-                .iter()
-                .enumerate()
-                .skip(i + 1)
-                .filter(|(_, b)| b.parent == l.parent)
-                .collect();
-            let Some((_, base)) = siblings.iter().find(|(_, b)| b.clip_to.is_none()) else {
+            let Some(base) = doc.layers[i + 1..].iter()
+                .find(|base| base.parent == l.parent && base.clip_to.is_none())
+            else {
                 return Err("Clipping needs a base layer below it".into());
             };
             if base.id != *id || base.kind == "adjustment" {
@@ -410,204 +417,118 @@ pub fn validate_clipping(doc: &Document) -> Result<(), String> {
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-enum Kind {
-    Raster,
-    Fill,
-    Group(usize),
-    Adjustment,
-}
 /// Immutable composition topology, compiled once instead of filtering every layer per pixel.
 pub struct Plan<'a> {
     doc: &'a Document,
     masks: &'a Masks,
     colors: &'a Colors,
-    groups: Vec<Vec<usize>>,
-    parents: std::collections::HashMap<Option<&'a str>, usize>,
-    kinds: Vec<Kind>,
-    clips: Vec<Vec<usize>>,
-    normal: Vec<bool>,
+    layout: Layout<'a>,
     opacity: Vec<(f32, Option<SpecialFill>, Option<Ranges>, u8)>,
-    bounds: Vec<Option<[i32; 4]>>,
 }
 impl<'a> Plan<'a> {
     pub fn new(doc: &'a Document, masks: &'a Masks, colors: &'a Colors) -> Self {
-        let mut parents = std::collections::HashMap::from([(None, 0)]);
-        for layer in &doc.layers {
-            if layer.kind == "group" {
-                let next = parents.len();
-                parents.insert(Some(layer.id.as_str()), next);
-            }
-        }
-        let mut groups = vec![vec![]; parents.len()];
-        let mut kinds = Vec::with_capacity(doc.layers.len());
-        for (i, layer) in doc.layers.iter().enumerate() {
-            kinds.push(match layer.kind.as_str() {
-                "group" => Kind::Group(parents[&Some(layer.id.as_str())]),
-                "fill" => Kind::Fill,
-                "adjustment" => Kind::Adjustment,
-                _ => Kind::Raster,
-            });
-            if layer.visible && layer.clip_to.is_none() {
-                if let Some(&group) = parents.get(&layer.parent.as_deref()) {
-                    groups[group].push(i);
-                }
-            }
-        }
-        for children in &mut groups {
-            children.reverse();
-        }
-        let clips = doc
-            .layers
-            .iter()
-            .enumerate()
-            .map(|(base, layer)| {
-                (0..base)
-                    .rev()
-                    .filter(|&i| {
-                        let clip = &doc.layers[i];
-                        clip.visible
-                            && clip.parent == layer.parent
-                            && clip.clip_to.as_deref() == Some(layer.id.as_str())
-                    })
-                    .collect()
-            })
-            .collect();
-        let normal = doc
-            .layers
-            .iter()
-            .map(|layer| folder_merge_blend(&layer.blend) == "normal")
-            .collect();
-        fn envelope(
-            index: usize,
-            doc: &Document,
-            colors: &Colors,
-            kinds: &[Kind],
-            groups: &[Vec<usize>],
-            memo: &mut [Option<Option<[i32; 4]>>],
-            depth: usize,
-        ) -> Option<[i32; 4]> {
-            if let Some(bounds) = memo[index] {
-                return bounds;
-            }
-            if depth > 16 {
-                return Some([-100000, -100000, 100000, 100000]);
-            }
-            let layer = &doc.layers[index];
-            let bounds = if let Some(image) = &colors[index] {
-                let [x, y] = if crate::effects::canvas_frame(layer) {
-                    [0, 0]
-                } else {
-                    [layer.x, layer.y]
-                };
-                Some([x, y, x + image.width as i32, y + image.height as i32])
-            } else {
-                match kinds[index] {
-                    Kind::Fill => Some([
-                        layer.x,
-                        layer.y,
-                        layer.x + layer.pixels.width as i32,
-                        layer.y + layer.pixels.height as i32,
-                    ]),
-                    Kind::Adjustment => None,
-                    Kind::Group(group) => {
-                        let mut union: Option<[i32; 4]> = None;
-                        for &child in &groups[group] {
-                            if let Some(b) =
-                                envelope(child, doc, colors, kinds, groups, memo, depth + 1)
-                            {
-                                union = Some(union.map_or(b, |a| {
-                                    [
-                                        a[0].min(b[0]),
-                                        a[1].min(b[1]),
-                                        a[2].max(b[2]),
-                                        a[3].max(b[3]),
-                                    ]
-                                }));
-                            }
-                        }
-                        union
-                    }
-                    Kind::Raster => layer.pixels.tile_bounds().map(|b| {
-                        [
-                            layer.x + b[0],
-                            layer.y + b[1],
-                            layer.x + b[2],
-                            layer.y + b[3],
-                        ]
-                    }),
-                }
-            };
-            memo[index] = Some(bounds);
-            bounds
-        }
-        let mut memo = vec![None; doc.layers.len()];
-        let bounds = (0..doc.layers.len())
-            .map(|index| envelope(index, doc, colors, &kinds, &groups, &mut memo, 0))
-            .collect();
         Self {
             doc,
             masks,
             colors,
-            groups,
-            parents,
-            kinds,
-            clips,
-            normal,
+            layout: Layout::new(doc, |i| colors[i].as_ref().map(|image| [image.width, image.height])),
             opacity: doc.layers.iter().map(|layer| {
                 let (opacity, fill) = crate::psd::fill_opacity::render(layer.opacity, &layer.blend, &layer.psd_metadata);
                 (opacity as f32, fill, blend_ranges::ranges(&layer.psd_metadata), blend_channels::excluded(&layer.psd_metadata))
             }).collect(),
-            bounds,
         }
     }
+    pub(crate) fn adjustment_input(&self, index: usize, x: i32, y: i32) -> Pixel {
+        let group = self.layout.parent_group[index];
+        let below = |above| self.sample_below(group, above, x, y, self.group_backdrop(group, x, y));
+        let Some(base) = self.layout.clip_base[index] else {
+            return below(index + 1);
+        };
+        if !self.doc.layers[base].visible {
+            return [0; 4];
+        }
+        let ranged = self.opacity[base].2.is_some();
+        let outside = if ranged { below(base + 1) } else { [0; 4] };
+        let (mut pixel, visible) = self.unit_from(base, index + 1, x, y, outside);
+        if ranged {
+            let scale = f64::from(self.amount(base, x, y)) * visible;
+            pixel[3] = (f64::from(pixel[3]) * scale).round() as u8;
+        }
+        pixel
+    }
+
+    fn group_backdrop(&self, group: usize, x: i32, y: i32) -> (Pixel, u8) {
+        let Some(&Some(i)) = self.layout.group_owner.get(group) else {
+            return ([0; 4], 0);
+        };
+        if !passes_backdrop(&self.doc.layers[i].blend, self.opacity[i].2.is_some()) {
+            return ([0; 4], 0);
+        }
+        let parent = self.layout.parent_group[i];
+        let backdrop = self.group_backdrop(parent, x, y);
+        let out = self.sample_below(parent, i + 1, x, y, backdrop);
+        (out, backdrop.1 | self.opacity[i].3)
+    }
+
+    /// Read the backdrop or the folder's children before applying its own effects.
+    pub(crate) fn effect_input(&self, index: usize, x: i32, y: i32) -> Pixel {
+        match self.layout.kinds[index] {
+            Kind::Group(group) => self.sample(group, x, y),
+            Kind::Adjustment => self.adjustment_input(index, x, y),
+            _ => self.raw(index, x, y),
+        }
+    }
+
     pub fn group(&self, parent: Option<&str>) -> usize {
-        self.parents.get(&parent).copied().unwrap_or(usize::MAX)
+        self.layout.group(parent)
     }
     /// Isolated layer colors omit layer opacity/mask, matching Document::preview.
     pub fn layer(&self, index: usize, x: i32, y: i32) -> Pixel {
         self.raw(index, x, y)
     }
     pub fn sample(&self, group: usize, x: i32, y: i32) -> Pixel {
-        self.sample_on(group, x, y, ([0; 4], 0))
+        self.sample_below(group, 0, x, y, ([0; 4], 0))
     }
-    fn sample_on(&self, group: usize, x: i32, y: i32, backdrop: (Pixel, u8)) -> Pixel {
+    fn sample_below(&self, group: usize, above: usize, x: i32, y: i32, backdrop: (Pixel, u8)) -> Pixel {
         let (mut out, inherited) = backdrop;
-        let Some(children) = self.groups.get(group) else {
+        let Some(children) = self.layout.groups.get(group) else {
             return out;
         };
         for &i in children {
+            if i < above {
+                break;
+            }
             let excluded = inherited | self.opacity[i].3;
             if excluded == blend_channels::ALL {
                 continue;
             }
             let before = out;
-            if let Kind::Group(children) = self.kinds[i] {
+            if let Kind::Group(children) = self.layout.kinds[i] {
                 if passes_backdrop(&self.doc.layers[i].blend, self.opacity[i].2.is_some()) {
                     out = mix(
                         out,
-                        self.sample_on(children, x, y, (out, excluded)),
+                        self.sample_below(children, 0, x, y, (out, excluded)),
                         self.amount(i, x, y),
                     );
                     out = blend_channels::keep8(before, out, excluded);
                     continue;
                 }
             }
-            if matches!(self.kinds[i], Kind::Adjustment) {
+            if matches!(self.layout.kinds[i], Kind::Adjustment) {
                 if let Some(image) = &self.colors[i] {
                     let source = image.get(x, y);
                     let amount = gated_amount(self.opacity[i].2, out, source, self.amount(i, x, y));
                     out = backdrop_adjust(out, source, amount, &self.doc.layers[i].blend);
                 }
             } else {
-                if !self.bounds[i].is_some_and(|b| x >= b[0] && y >= b[1] && x < b[2] && y < b[3]) {
+                if self.layout.bounds_at(i, x, y).is_none() {
                     // A transparent unit still clears hidden RGB when the rounded alpha is zero.
                     if out[3] == 0 {
                         out = [0; 4];
                     }
                     continue;
                 }
-                let (source, visible) = self.unit(i, x, y, out);
+                let (source, visible) = self.unit_from(i, above, x, y, out);
                 let amount = self.amount(i, x, y) * visible as f32;
                 out = self.compose_layer(i, out, source, amount);
             }
@@ -621,7 +542,7 @@ impl<'a> Plan<'a> {
         } else {
             let layer = &self.doc.layers[i];
             let mode = layer_blend(&layer.blend, self.doc.psd_rgb8_multiply, layer.kind == "paint", layer.clip_to.is_none());
-            compose(dst, src, amount, mode, self.normal[i])
+            compose(dst, src, amount, mode, self.layout.normal[i])
         }
     }
     fn amount(&self, i: usize, x: i32, y: i32) -> f32 {
@@ -639,43 +560,31 @@ impl<'a> Plan<'a> {
         }
     }
     fn raw(&self, i: usize, x: i32, y: i32) -> Pixel {
-        let layer = &self.doc.layers[i];
-        let lx = x - layer.x;
-        let ly = y - layer.y;
-        if !matches!(self.kinds[i], Kind::Adjustment)
-            && !self.bounds[i].is_some_and(|b| x >= b[0] && y >= b[1] && x < b[2] && y < b[3])
-        {
+        let Some([left, top, _, _]) = self.layout.bounds_at(i, x, y) else {
             return [0; 4];
-        }
+        };
         if let Some(image) = &self.colors[i] {
-            return if crate::effects::canvas_frame(layer) {
-                image.get(x, y)
-            } else {
-                image.get(lx, ly)
-            };
+            return image.get(x - left, y - top);
         }
-        match self.kinds[i] {
+        let layer = &self.doc.layers[i];
+        match self.layout.kinds[i] {
             Kind::Group(group) => self.sample(group, x, y),
-            Kind::Fill
-                if lx >= 0
-                    && ly >= 0
-                    && lx < layer.pixels.width as i32
-                    && ly < layer.pixels.height as i32 =>
-            {
-                layer.color
-            }
-            Kind::Fill | Kind::Adjustment => [0; 4],
-            Kind::Raster => layer.pixels.get(lx, ly),
+            Kind::Fill => layer.color,
+            Kind::Adjustment => [0; 4],
+            Kind::Raster => layer.pixels.get(x - layer.x, y - layer.y),
         }
     }
-    fn unit(&self, base: usize, x: i32, y: i32, outside: Pixel) -> (Pixel, f64) {
+    fn unit_from(&self, base: usize, above: usize, x: i32, y: i32, outside: Pixel) -> (Pixel, f64) {
         let mut pixel = self.raw(base, x, y);
         let mut visible = self.opacity[base].2.map_or(1., |ranges|
             ranges.coverage(outside.map(u16::from), pixel.map(u16::from), 255));
         if visible == 0. {
             pixel[..3].fill(0);
         }
-        for &i in &self.clips[base] {
+        for &i in &self.layout.clips[base] {
+            if i < above {
+                break;
+            }
             let excluded = self.opacity[i].3;
             if excluded == blend_channels::ALL {
                 continue;
@@ -687,7 +596,7 @@ impl<'a> Plan<'a> {
                 let scale = f64::from(self.amount(base, x, y) * clip_fill_factor(self.opacity[base].1) as f32);
                 t * ranges.coverage_scaled(pixel.map(u16::from), source.map(u16::from), 255, scale * visible) as f32
             });
-            if matches!(self.kinds[i], Kind::Adjustment) {
+            if matches!(self.layout.kinds[i], Kind::Adjustment) {
                 if self.colors[i].is_none() || visible == 0. {
                     continue;
                 }
@@ -803,17 +712,23 @@ mod tests {
             }
             doc.layers = vec![adjustment, clipped, child, folder, base, background];
             doc.layers[3].visible = case % 7 != 0;
-            let masks: Vec<_> = doc
-                .layers
-                .iter()
-                .map(|l| {
-                    l.mask
-                        .as_ref()
-                        .and_then(|m| m.prepare(l.pixels.width, l.pixels.height))
-                })
-                .collect();
+            doc.layers[4].visible = case % 11 != 0;
+            if case % 4 == 1 {
+                doc.layers[0].parent = Some(doc.layers[3].id.clone());
+                doc.layers[3].blend = "pass_through".into();
+            }
+            let masks = crate::mask::prepare_layers(&doc.layers, &|| Ok(())).unwrap();
             let colors = crate::effects::prepare(&doc, &masks).unwrap();
             let plan = Plan::new(&doc, &masks, &colors);
+            for y in 0..7 {
+                for x in 0..9 {
+                    assert_eq!(
+                        plan.adjustment_input(0, x, y),
+                        adjustment_input(&doc, 0, x, y, &masks, &colors),
+                        "adjustment case {case}, ({x},{y})"
+                    );
+                }
+            }
             for parent in [None, Some(doc.layers[3].id.as_str())] {
                 for y in -1..9 {
                     for x in -3..12 {

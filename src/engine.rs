@@ -396,17 +396,11 @@ impl Document {
             })?;
             return Ok((w, h, bytes, rect));
         }
-        let layer = if let Some(target) = target {
-            Some(
-                self.layers
-                    .iter()
-                    .find(|l| l.id == target)
-                    .ok_or("Layer no longer exists")?,
-            )
-        } else {
-            None
-        };
-        if let Some(layer) = layer.filter(|_| mask) {
+        let target_index = target
+            .map(|id| self.layers.iter().position(|l| l.id == id).ok_or("Layer no longer exists"))
+            .transpose()?;
+        if let Some(index) = target_index.filter(|_| mask) {
+            let layer = &self.layers[index];
             let prepared = crate::mask::prepare_layers(std::slice::from_ref(layer), check)?;
             let bytes = crate::render::rgba(w, h, check, |x, y| {
                 let sx = rect[0] + (x as f32 / scale) as i32;
@@ -432,38 +426,15 @@ impl Document {
                 return Ok((w, h, bytes, rect));
             }
         }
-        let target_index = target.and_then(|id| self.layers.iter().position(|l| l.id == id));
         let plan = crate::compositor::Plan::new(self, &prepared, &colors);
         let root = plan.group(None);
         let bytes = crate::render::rgba(w, h, check, |x, y| {
             let sx = rect[0] + (x as f32 / scale) as i32;
             let sy = rect[1] + (y as f32 / scale) as i32;
-            let p = if let Some(l) = layer {
-                if let Some(image) = target_index.and_then(|i| colors[i].as_ref()) {
-                    if crate::effects::canvas_frame(l) {
-                        image.get(sx, sy)
-                    } else {
-                        image.get(sx - l.x, sy - l.y)
-                    }
-                } else if l.kind == "fill" {
-                    if sx >= l.x
-                        && sy >= l.y
-                        && sx < l.x + l.pixels.width as i32
-                        && sy < l.y + l.pixels.height as i32
-                    {
-                        l.color
-                    } else {
-                        [0; 4]
-                    }
-                } else if l.kind == "group" {
-                    plan.sample(plan.group(Some(&l.id)), sx, sy)
-                } else {
-                    l.pixels.get(sx - l.x, sy - l.y)
-                }
-            } else {
-                plan.sample(root, sx, sy)
-            };
-            p
+            match target_index {
+                Some(index) => plan.layer(index, sx, sy),
+                None => plan.sample(root, sx, sy),
+            }
         })?;
         Ok((w, h, bytes, rect))
     }
@@ -553,6 +524,7 @@ pub struct Engine {
     pub capture_panel: Option<String>,
     pub mcp_clients: BTreeMap<String, u64>,
     pub activity: String,
+    pub(crate) agent_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     pub ai_change: Option<runtime_value::RuntimeValue<AiChange>>,
     ai_serial: u64,
     pub focus_requested: bool,
@@ -882,6 +854,7 @@ impl Engine {
             capture_panel: None,
             mcp_clients: BTreeMap::new(),
             activity: String::new(),
+            agent_calls: Default::default(),
             ai_change: None,
             ai_serial: 0,
             focus_requested: false,
@@ -1156,15 +1129,12 @@ impl Engine {
                 });
         }
         if ["layer.add", "image.import", "source.add", "path.create"].contains(&op) {
-            return c["parent"]
-                .as_str()
-                .map(|p| {
-                    vec![Scope {
-                        target: Some(p.into()),
-                        rect: None,
-                    }]
-                })
-                .unwrap_or_default();
+            let parent = if op == "layer.add" {
+                crate::grouping::layer_insert_slot(doc.into(), c).ok().and_then(|(_, parent)| parent)
+            } else {
+                c["parent"].as_str().map(str::to_owned)
+            };
+            return parent.into_iter().map(|p| Scope::layer(&p)).collect();
         }
         if [
             "layer.reorder",
@@ -2213,18 +2183,11 @@ impl Engine {
             if c.get("color").is_some() {
                 layer.color = color(c);
             }
-            if let Some(parent) = c.get("parent").and_then(Value::as_str) {
-                if !self
-                    .authority.resident_state()?.document
-                    .layers
-                    .iter()
-                    .any(|l| l.id == parent && l.kind == "group")
-                {
-                    return Err("Parent must be an existing group".into());
-                }
-                layer.parent = Some(parent.into());
-            }
-            self.authority.resident_state_mut()?.document.layers.insert(0, layer);
+            let (index, parent) = crate::grouping::layer_insert_slot(
+                (&self.authority.resident_state()?.document).into(), c,
+            )?;
+            layer.parent = parent;
+            self.authority.resident_state_mut()?.document.layers.insert(index, layer);
             return Ok(());
         }
         let i = self
@@ -2548,7 +2511,7 @@ impl Engine {
                     let settings = c
                         .get("settings")
                         .cloned()
-                        .unwrap_or_else(|| crate::effects::defaults(kind));
+                        .unwrap_or_else(|| crate::effects::new_layer_effect_defaults(kind));
                     let mut settings = crate::effects::normalized(kind, &settings)?;
                     let global = global_light_request(kind, c)?;
                     apply_global_light_request(&mut settings, &mut doc.psd_global_angle, global);

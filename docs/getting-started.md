@@ -1,12 +1,12 @@
 # Getting started
 
-PeerBrush 0.30.0 is an unpublished release candidate. For the earlier published builds, use the [Windows Store listing, MSIX 1.25.0.0](https://apps.microsoft.com/detail/9PNR6T1Q2ZL9) or [macOS and Linux release 0.26.0](https://github.com/Deftr0y/PeerBrush/releases/tag/v0.26.0). Launch PeerBrush and use the File menu to create, open, import, export or save a project.
+Choose your platform on the [official downloads page](https://peerbrush.com/downloads.html). See [package verification](release-packages.md) for checksums, signing status and platform requirements. Version 0.5.0 is in development. Features marked unreleased may be missing from published builds.
+
+Launch PeerBrush and use **File** to create, open, import, export or save a project.
 
 Unreleased: **File → About PeerBrush…** shows this running copy's version and source revision from its embedded build metadata. Development/prerelease, dirty local and unknown-source builds are identified. This information is independent of available downloads and does not check the network or change preferences, artwork or undo history.
 
 Unreleased: **File → New canvas** and the tab strip's **+** suggest a readable clipboard image's dimensions once per opening. The image is not pasted and the clipboard is not changed. Editing either dimension keeps your manual values; unavailable clipboard content keeps the current dimensions. Unsupported sizes are explained before creation. **Create canvas** opens a separate blank 8-bit or 16-bit project; **Cancel**, Escape and the dialog's close button keep existing artwork and history intact.
-
-For the Windows 0.25 folder, double-click **Start PeerBrush.cmd**. It uses a separate `PeerBrush-0.25.0` workspace under Local AppData. Existing project files remain at their original locations; earlier workspaces and recovery files are not moved automatically. The macOS package contains **PeerBrush.app**; the Linux package contains an executable `peerbrush`. See [package verification](release-packages.md) for checksums, signing status and platform requirements.
 
 **First launch:** PeerBrush asks whether to become your PSD/PSB editor. Choose **Use PeerBrush** to request the change or **Not now** to retain your current defaults. The choice is remembered in your per-user settings. Windows opens its Default apps settings for the final selection; macOS may ask for confirmation. On macOS, install first: open the DMG, drag PeerBrush onto Applications, eject the disk image, then open PeerBrush from Applications.
 
@@ -24,7 +24,7 @@ Save working documents as PSD and export PNG. Unreleased PB-104 also opens/drops
 
 Copy layers or folders, switch tabs and paste to transfer their editable trees. Drag selected layer roots onto another tab to see the actual destination before dropping; hold Shift to move rather than copy. A move creates an independent undo step in each project. Native16 sources promote an 8-bit destination instead of narrowing the artwork. Protected Photoshop sources need an explicit compatible copy before editable tree transfer. See [projects and background AI work](projects.md).
 
-Click a layer row to work with whole layers. **Ctrl/Cmd+J** duplicates the selected layers or folders; **Ctrl/Cmd+C**, **X**, and **V** copy, cut and paste them with their editable masks, effects, children and transforms. Cut removes content only after the clipboard write succeeds. A failed or stale copy cannot delete your work.
+Click a layer row to work with whole layers. **Ctrl/Cmd+J** duplicates the selected layers or folders. In 0.5 development builds it also works after a canvas click if several rows remain selected and no pixel selection or mask is active. **Ctrl/Cmd+C**, **X**, and **V** copy, cut and paste them with their editable masks, effects, children and transforms. Cut removes content only after the clipboard write succeeds. A failed or stale copy cannot delete your work.
 
 Click the canvas to work with pixels. **Ctrl/Cmd+C** copies the active layer's selection, including its visible color effects and mask. A rotated selection clips copied pixels to its exact shape. **Ctrl/Cmd+Shift+C** copies the visible composite. **Ctrl/Cmd+V** also accepts images copied in another application. A PeerBrush pixel copy retains its position; an external image is centered. Paste uses the selected folder or the selected layer's folder. At the top level it creates a folder containing the original and pasted content. Clipped layers stay with their base, and a paste inside a folder is inserted above the complete clipping unit. Paste clears the active selection. Paste and any folder creation are one undo step. Text fields keep normal text shortcuts.
 
@@ -54,7 +54,7 @@ AI can reserve specific layers or rectangular regions while you edit elsewhere. 
 
 ## Maya-style transforms
 
-Use the small **Q / W / E / R** controls at the bottom right for Deselect, Move, Rotate and Scale. The active mode has an Ember underline; recent AI transform activity appears in blue. The same keyboard shortcuts work after clicking controls, and text fields retain normal typing. Transform modes no longer occupy the left painting toolbar.
+Use the small **Q / W / E / R** controls at the bottom right for Deselect, Move, Rotate and Scale. The active mode has an Ember underline; recent AI transform activity appears in blue. In Move, each arrow press nudges one document pixel. In Rotate and Scale, Right or Up increases by 0.1° or 1%, and Left or Down decreases by the corresponding increment. Free Transform previews these changes until you apply them. Text and number fields keep their normal arrow-key behavior.
 
 **Q** clears the area selection, deselects the active tool and cancels unfinished gestures; **W** shows move; **E** shows rotation; **R** shows scale. Select a layer, then drag the colored X/Y handles or the center handle. Move/scale axis handles constrain that axis. Shift snaps rotation to 15° or makes scaling uniform. Escape cancels a drag. **D** selects the eraser.
 
