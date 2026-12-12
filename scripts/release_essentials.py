@@ -19,23 +19,40 @@ CASES = (
     ('lib', 'jpeg_xl::stream_parent::tests::actual_profile_staging_owned_mode1_worker_replay_and_isolated_decode_keep_native_samples'),
 )
 
+# Focused candidate checks use the same exact-name and pass-count guards.
+RECHECKS_05 = (
+    ('lib', 'engine::native::worker::duplicate_tests::duplicate_native_forest_preserves_sources_remaps_ids_and_matches_rendered_history'),
+    ('lib', 'clipboard::tests::tracked_copy_pastes_large_layer_forests_and_refuses_a_replaced_copy'),
+    ('lib', 'ui::tests::command_j_duplicates_all_selected_roots_in_one_undo_and_selects_copies'),
+    ('lib', 'compositor::tests::compiled_plan_matches_reference_for_nested_clipping_adjustments_masks_and_all_blends'),
+    ('filters', 'draft_blending_changes_refresh_filtered_and_regional_pixels_at_the_same_revision'),
+)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true', help='Validate the selection without running tests')
-    parser.add_argument('--case', choices=[f'{target}:{name}' for target, name in CASES], help='Recheck only one failed case on a repaired candidate')
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--recheck-0-5', action='store_true', help='Only the 0.5 duplicate, clipboard and rendering regressions')
+    group.add_argument('--case', choices=[f'{target}:{name}' for target, name in CASES + RECHECKS_05], help='Recheck only one failed case on a repaired candidate')
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
-    assert len(set(CASES)) == len(CASES)
-    for target, name in CASES:
-        source = root/'src/jpeg_xl/stream_parent.rs' if target == 'lib' else root/'tests'/f'{target}.rs'
+    selected = RECHECKS_05 if args.recheck_0_5 else CASES
+    if args.case:
+        selected = [tuple(args.case.split(':', 1))]
+    assert len(set(selected)) == len(selected)
+    for target, name in selected:
+        if target == 'lib':
+            module = name.rsplit('::', 1)[0].removesuffix('::tests')
+            source = (root/'src'/module.replace('::', '/')).with_suffix('.rs')
+        else:
+            source = root/'tests'/f'{target}.rs'
         function = name.rsplit('::', 1)[-1]
         if not re.search(r'\bfn\s+' + re.escape(function) + r'\s*\(', source.read_text(encoding='utf-8')):
             parser.error(f'Essential case no longer exists: {target}:{name}')
     if args.check:
-        print(f'Validated {len(CASES)} existing essential cases; no tests executed.')
+        print(f'Validated {len(selected)} selected cases; no tests executed.')
         return
-    selected = [(target, name) for target, name in CASES if not args.case or args.case == f'{target}:{name}']
     failures = []
     with tempfile.TemporaryDirectory(prefix='peerbrush-release-check-') as temporary:
         for index, (target, name) in enumerate(selected):
@@ -52,7 +69,7 @@ def main():
                 failures.append(f'{target}:{name}')
     if failures:
         raise SystemExit('Release blocked. Repair and recheck: ' + ', '.join(failures))
-    print('Essential cases passed for this source only; outstanding feature and signed-package acceptance still apply.')
+    print('Selected cases passed for this source only. Outstanding feature and signed-package acceptance still apply.')
 
 
 if __name__ == '__main__':

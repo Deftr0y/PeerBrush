@@ -6702,7 +6702,16 @@ impl PeerBrush {
                 if command_modifiers(i,egui::Key::I).is_some_and(|mods| mods.shift && !mods.alt) {
                     self.edit(vec![json!({"op":"selection.invert"})],"Invert selection");
                 }
-                if command_key(i,egui::Key::J) && self.layer_clipboard {self.duplicate_layers(doc);}
+                if command_key(i, egui::Key::J) {
+                    // Canvas focus changes Copy/Cut intent without clearing the selected rows.
+                    let multiple_layers = self.selection_layers.len() > 1
+                        && !self.mask
+                        && doc.selection().is_none()
+                        && self.can_duplicate_with_transform(doc);
+                    if self.layer_clipboard || multiple_layers {
+                        self.duplicate_layers(doc);
+                    }
+                }
                 self.configured_shortcuts(i,doc);
                 self.nudge_transform(doc, free_transform::arrow_delta(i));
                 if i.key_pressed(egui::Key::Escape) {
@@ -17551,6 +17560,11 @@ mod tests {
     }
     #[test]
     fn command_j_duplicates_all_selected_roots_in_one_undo_and_selects_copies() {
+        check_duplicate_roots(true);
+        check_duplicate_roots(false);
+    }
+
+    fn check_duplicate_roots(layer_clipboard: bool) {
         let (mut app, ctx) = small_fixture();
         let original = {
             let mut e = app.shared.lock().unwrap();
@@ -17571,7 +17585,7 @@ mod tests {
         };
         app.selected = original[0].clone();
         app.selection_layers = original.iter().cloned().collect();
-        app.layer_clipboard = true;
+        app.layer_clipboard = layer_clipboard;
         modified_key(
             &mut app,
             &ctx,

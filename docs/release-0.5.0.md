@@ -1,6 +1,10 @@
 # PeerBrush 0.5.0
 
-Unreleased. These notes describe source changes on `version/0.5`. Candidate verification is tracked in the [0.5 checklist](https://github.com/Deftr0y/PeerBrush/blob/main/BACKLOG.md#05-owner-checklist).
+Unreleased. These notes describe source changes on `version/0.5`. Candidate verification is tracked in the [0.5 checklist](https://github.com/Deftr0y/PeerBrush/blob/version/0.5/BACKLOG.md#05-owner-checklist).
+
+## Upgrading from 0.30.1
+
+Version 0.5 follows the 0.30 line. On macOS, the 0.30.1 updater cannot recognize the new numbering. Once 0.5.0 is published, download the signed DMG from [official downloads](https://peerbrush.com/downloads.html) and replace PeerBrush in Applications. Keep a backup of important projects before upgrading.
 
 ## Saving, recovery and projects
 
@@ -13,11 +17,12 @@ Unreleased. These notes describe source changes on `version/0.5`. Candidate veri
 - Layer controls follow the selected row immediately. Creation controls are disabled while the project is busy or read-only.
 - Adjustment layers have a dedicated stack icon and a consistent default name. Existing names and names supplied when creating a layer are preserved.
 - Right-click a layer or folder and choose **Color** for presets or a custom RGB color. The custom picker previews the accent on the layer row and applies it with one undo step. Cyan and custom colors are preserved in PeerBrush editable sources.
-- Duplicating several layers and folders keeps each copy directly above its original, including when the selection spans folders or contains clipped layers.
+- Duplicating several layers and folders keeps each copy directly above its original, including when the selection spans folders or contains clipped layers. Ctrl/Cmd+J also works after a canvas click when several layers remain selected and no pixel selection or mask is active.
 - Copy followed by Paste during a selection edit waits for the selected pixels to be copied and confirms that the clipboard still contains that copy.
 - Folder icons show rendered contents. New paint layers go inside a selected folder or immediately above the selected layer in its current folder. Hidden layer rows are darker.
 - Arrow keys nudge by one document pixel in Move. Rotate and Scale use fine increments, and Free Transform shows the draft before applying it.
 - New Stroke effects start inside the layer boundary. Existing Stroke settings are retained.
+- Live edits default to full resolution. Reduced previews are opt-in and leave the saved image at its original resolution.
 - The top bar indicates active AI work. Reservations can be scoped to the layers or regions needed for the task.
 
 ## Photoshop files and responsiveness
