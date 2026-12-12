@@ -20,6 +20,8 @@ CASES = (
 
 # Focused candidate checks use the same exact-name and pass-count guards.
 RECHECKS_05 = (
+    ('lib', 'workspace::source_runtime::tests::inventory_validation_reports_contention_until_the_lock_is_released'),
+    ('lib', 'recovery::tests::resident_autosave_recovers_layered_native16_at_raw_channel_limit'),
     ('lib', 'engine::native::worker::duplicate_tests::duplicate_native_forest_preserves_sources_remaps_ids_and_matches_rendered_history'),
     ('lib', 'clipboard::tests::tracked_copy_pastes_large_layer_forests_and_refuses_a_replaced_copy'),
     ('lib', 'ui::tests::command_j_duplicates_all_selected_roots_in_one_undo_and_selects_copies'),
@@ -27,17 +29,22 @@ RECHECKS_05 = (
     ('lib', 'compositor::tests::compiled_plan_matches_reference_for_nested_clipping_adjustments_masks_and_all_blends'),
     ('filters', 'draft_blending_changes_refresh_filtered_and_regional_pixels_at_the_same_revision'),
 )
+WINDOWS_05 = (
+    ('lib', 'recovery::backed::tests::native_autosave_keeps_three_versions_deduplicates_and_cleans_saved_work'),
+)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true', help='Validate the selection without running tests')
     group = parser.add_mutually_exclusive_group()
-    group.add_argument('--recheck-0-5', action='store_true', help='Only the 0.5 duplicate, clipboard and rendering regressions')
-    group.add_argument('--case', choices=[f'{target}:{name}' for target, name in CASES + RECHECKS_05], help='Recheck only one failed case on a repaired candidate')
+    group.add_argument('--recheck-0-5', action='store_true', help='Only the platform-specific 0.5 regression checks')
+    group.add_argument('--case', choices=[f'{target}:{name}' for target, name in CASES + RECHECKS_05 + WINDOWS_05], help='Recheck only one failed case on a repaired candidate')
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
-    selected = RECHECKS_05 if args.recheck_0_5 else CASES
+    selected = CASES
+    if args.recheck_0_5:
+        selected = WINDOWS_05 if os.name == 'nt' else RECHECKS_05
     if args.case:
         selected = [tuple(args.case.split(':', 1))]
     assert len(set(selected)) == len(selected)

@@ -142,8 +142,8 @@ jobs:
           fi
       - name: Run the essential release cases once
         run: python -B scripts/release_essentials.py
-      - name: Recheck 0.5 duplication, clipboard and preview fixes
-        if: github.head_ref == 'version/0.5' && runner.os == 'Linux'
+      - name: Recheck 0.5 editing and recovery fixes
+        if: github.head_ref == 'version/0.5' && runner.os != 'macOS'
         run: python -B scripts/release_essentials.py --recheck-0-5
       - name: Verify native macOS document delivery and icon
         if: runner.os == 'macOS'

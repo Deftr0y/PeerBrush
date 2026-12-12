@@ -8,6 +8,7 @@ Version 0.5 follows the 0.30 line. On macOS, the 0.30.1 updater cannot recognize
 
 ## Saving, recovery and projects
 
+- On Linux and macOS, projects using native storage still require manual saves. Save to a PSD or PSB before closing. Automatic recovery for these projects is unavailable on both platforms.
 - Save offers a new editable PSD or PSB destination when previous-save storage is full. The original file and backups remain intact.
 - Legacy large projects can use compressed Photoshop channels in their recovery checkpoints. Recovery retains native depth, editable layers and masks, and the current merged composite.
 - Drop images on an existing project tab to import them there. A close request waits for a busy operation to settle before offering the normal unsaved-work choices.
@@ -28,6 +29,7 @@ Version 0.5 follows the 0.30 line. On macOS, the 0.30.1 updater cannot recognize
 
 ## Photoshop files and responsiveness
 
+- Opening a thumbnail while editing could interrupt Undo or Save with a busy message. Foreground operations now wait briefly for file inventory access and recheck ownership before proceeding.
 - Filtered and regional previews refresh when Photoshop Fill, Blend If or channel exclusions change during a draft.
 - PNG export checks for cancellation while preparing masks, effects and filters.
 - The protection report identifies unsupported document-level Photoshop settings. Protected documents show the saved composite at its original precision.
