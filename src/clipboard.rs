@@ -1670,8 +1670,12 @@ mod tests {
         assert!(reply.result.is_ok(), "{:?}", reply.result);
         let mut engine = shared.lock().unwrap();
         let doc = &engine.resident_state().unwrap().document;
-        assert_eq!(doc.layers.len(), 63);
+        // Pasting onto a top-level paint layer also creates its destination folder.
+        assert_eq!(doc.layers.len(), 32 + 31 + 1);
         let pasted = &reply.selected_layers[0];
+        let parent = doc.layers.iter().find(|l| l.id == target).unwrap().parent.as_ref().unwrap();
+        assert!(doc.layers.iter().any(|l| &l.id == parent && l.kind == "group"));
+        assert!(doc.layers.iter().any(|l| &l.id == pasted && l.parent.as_ref() == Some(parent)));
         assert_eq!(doc.layers.iter().filter(|layer| layer.parent.as_ref() == Some(pasted)).count(), 30);
         engine.undo("human").unwrap();
         assert_eq!(engine.resident_state().unwrap().document.layers.len(), 32);

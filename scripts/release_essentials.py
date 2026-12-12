@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import tempfile
 
 CASES = (
     ('core', 'failed_batch_is_atomic'),
@@ -24,6 +23,7 @@ RECHECKS_05 = (
     ('lib', 'engine::native::worker::duplicate_tests::duplicate_native_forest_preserves_sources_remaps_ids_and_matches_rendered_history'),
     ('lib', 'clipboard::tests::tracked_copy_pastes_large_layer_forests_and_refuses_a_replaced_copy'),
     ('lib', 'ui::tests::command_j_duplicates_all_selected_roots_in_one_undo_and_selects_copies'),
+    ('lib', 'ui::layers::tests::copying_a_row_range_does_not_copy_label_text'),
     ('lib', 'compositor::tests::compiled_plan_matches_reference_for_nested_clipping_adjustments_masks_and_all_blends'),
     ('filters', 'draft_blending_changes_refresh_filtered_and_regional_pixels_at_the_same_revision'),
 )
@@ -54,19 +54,21 @@ def main():
         print(f'Validated {len(selected)} selected cases; no tests executed.')
         return
     failures = []
-    with tempfile.TemporaryDirectory(prefix='peerbrush-release-check-') as temporary:
-        for index, (target, name) in enumerate(selected):
-            command = ['cargo', 'test', '--locked']
-            command += ['--lib'] if target == 'lib' else ['--test', target]
-            command += [name, '--', '--exact', '--test-threads=1']
-            result = subprocess.run(command, cwd=root, text=True, encoding='utf-8', errors='replace', capture_output=True, env={**os.environ, 'CARGO_TERM_COLOR':'never'})
-            log = result.stdout + result.stderr
-            Path(temporary, f'{index}.log').write_text(log, encoding='utf-8')
-            # Exact names must execute one test: a missing/ignored case is not success.
-            passed = result.returncode == 0 and re.search(r'test result: ok\. 1 passed; 0 failed; 0 ignored;', log)
-            print(f'{"PASS" if passed else "FAIL"} {target}:{name}', flush=True)
-            if not passed:
-                failures.append(f'{target}:{name}')
+    for target, name in selected:
+        command = ['cargo', 'test', '--locked']
+        command += ['--lib'] if target == 'lib' else ['--test', target]
+        command += [name, '--', '--exact', '--test-threads=1']
+        result = subprocess.run(command, cwd=root, text=True, encoding='utf-8', errors='replace', capture_output=True, env={**os.environ, 'CARGO_TERM_COLOR':'never'})
+        log = result.stdout + result.stderr
+        # Exact names must execute one test: a missing/ignored case is not success.
+        passed = result.returncode == 0 and re.search(r'test result: ok\. 1 passed; 0 failed; 0 ignored;', log)
+        print(f'{"PASS" if passed else "FAIL"} {target}:{name}', flush=True)
+        if not passed:
+            # Only expose a repository source location, never document contents or local paths.
+            panic = re.search(r'panicked at ((?:src|tests)/[\w/.-]+\.rs:\d+:\d+)', log.replace('\\', '/'))
+            if panic:
+                print(f'Failure at {panic[1]}', flush=True)
+            failures.append(f'{target}:{name}')
     if failures:
         raise SystemExit('Release blocked. Repair and recheck: ' + ', '.join(failures))
     print('Selected cases passed for this source only. Outstanding feature and signed-package acceptance still apply.')

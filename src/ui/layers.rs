@@ -1185,6 +1185,8 @@ impl PeerBrush {
         let reserve = (ui.available_height() * 0.58).clamp(280.0, 480.0);
         let height = (ui.available_height() - reserve).max(46.0);
         egui::ScrollArea::vertical().max_height(height).auto_shrink([false,true]).show(ui,|ui| {
+            // Shift-click selects rows. A label text selection can overwrite the layer clipboard.
+            ui.style_mut().interaction.selectable_labels = false;
             let base=ui.cursor().min;let width=ui.available_width();
             let pointer=release_point.or_else(|| ui.input(|i|i.pointer.interact_pos()));
             let mut preview=None;let mut open=std::borrow::Cow::Borrowed(&self.collapsed);let mut drop_folder=None;
@@ -1546,6 +1548,34 @@ mod tests {
             serde_json::to_value(&replacement).unwrap()
         );
         assert!(engine.resident_state().expect("resident fixture").undo.is_empty());
+    }
+
+    #[test]
+    fn copying_a_row_range_does_not_copy_label_text() {
+        let (mut app, ctx, ids, _) = fixture(16);
+        app.clipboard = crate::clipboard::Worker::memory(ctx.clone());
+        frame(&mut app, &ctx, vec![]);
+        let output = frame(&mut app, &ctx, vec![]);
+        for (name, shift) in [("Sibling", false), ("Loose paint", true)] {
+            let at = text(&output, name);
+            let modifiers = egui::Modifiers { shift, ..Default::default() };
+            for pressed in [true, false] {
+                let event = egui::Event::PointerButton {
+                    pos: at, button: egui::PointerButton::Primary, pressed, modifiers,
+                };
+                let input = egui::RawInput {
+                    events: vec![egui::Event::PointerMoved(at), event],
+                    modifiers,
+                    ..Default::default()
+                };
+                let _ = ctx.run(input, |ctx| app.draw(ctx));
+            }
+        }
+        assert!(app.layer_clipboard);
+        assert_eq!(app.selection_layers, HashSet::from([ids[3].clone(), ids[4].clone()]));
+        let output = frame(&mut app, &ctx, vec![egui::Event::Copy]);
+        assert!(!output.platform_output.commands.iter().any(|command|
+            matches!(command, egui::OutputCommand::CopyText(_))));
     }
 
     #[test]
