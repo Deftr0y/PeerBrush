@@ -106,7 +106,10 @@ impl Browser {
         // A failure can follow a filesystem change, such as a failed directory sync.
         self.refresh(workspace, dir, ctx, self.open);
     }
-    fn poll(&mut self) {
+    pub(super) fn inspecting(&self) -> bool {
+        self.pending.is_some()
+    }
+    pub(super) fn poll(&mut self) {
         let Some(pending) = &self.pending else { return };
         let result = match pending.result.try_recv() {
             Ok(result) => result,
@@ -227,7 +230,6 @@ impl PeerBrush {
         }
     }
     pub(super) fn recovery_window(&mut self, ctx: &egui::Context) {
-        self.recovery.poll();
         let failure = self.workspace.lock().unwrap().recovery_error.clone();
         if !self.recovery.open {
             return;
@@ -239,7 +241,7 @@ impl PeerBrush {
         let mut discard = None;
         let mut repair = None;
         let mut refresh = false;
-        let inspecting = self.recovery.pending.is_some();
+        let inspecting = self.recovery.inspecting();
         let working = self.busy || inspecting || self.recovery.record_job.is_some();
         egui::Window::new("Recover autosaved work").open(&mut open).default_width(590.).show(ctx, |ui| {
             dialogs::body(ui, 590.);
@@ -407,6 +409,27 @@ mod tests {
                     },
                 ],
             );
+        }
+    }
+    #[test]
+    fn desktop_files_stay_queued_through_startup_inspection_and_review() {
+        let (mut app, ctx) = super::super::tests::fixture();
+        let (tx, result) = mpsc::sync_channel(1);
+        app.recovery.pending = Some(Pending {
+            result,
+            control: Default::default(),
+            open_when_ready: true,
+        });
+        let dir = std::env::temp_dir().join(crate::engine::id());
+        let paths = vec![dir.join("first.psd"), dir.join("second.psb")];
+        crate::activation::enqueue(&app.workspace_root, paths.clone()).unwrap();
+        frame(&mut app, &ctx, vec![]);
+        assert!(app.jobs.is_empty() && !app.recovery.open);
+        tx.send(Err("Inspection interrupted".into())).unwrap();
+        frame(&mut app, &ctx, vec![]);
+        assert!(app.jobs.is_empty() && app.recovery.open);
+        for path in paths {
+            assert_eq!(crate::activation::next(&app.workspace), Some(path));
         }
     }
     #[test]

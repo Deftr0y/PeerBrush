@@ -7203,6 +7203,7 @@ impl PeerBrush {
         self.process_sampled_input(ctx);
         self.cancel_interrupted_text_drag(ctx, doc);
         self.sync_free_transform(ctx, doc);
+        self.recovery.poll();
         if self.lifecycle.is_none() && !self.lifecycle_frame {
             if self.pending_image_open.is_some() {
                 self.image_open_dialog(ctx);

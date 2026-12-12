@@ -29,6 +29,8 @@ impl PeerBrush {
             || self.selection_path_pending()
             || self.open_file_warning.is_some()
             || self.saved_versions.is_some()
+            // Startup recovery and the first file share the native source inventory.
+            || self.recovery.inspecting()
             || self.recovery.open
             || self.save_loss_review.is_some()
             || self.lifecycle.is_some()
@@ -72,7 +74,7 @@ mod tests {
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         loop {
             frame(app, ctx);
-            if app.jobs.is_empty() && app.load_control.is_none() {
+            if !app.recovery.inspecting() && app.jobs.is_empty() && app.load_control.is_none() {
                 return;
             }
             assert!(

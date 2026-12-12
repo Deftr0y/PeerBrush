@@ -20,6 +20,7 @@ CASES = (
 
 # Focused candidate checks use the same exact-name and pass-count guards.
 RECHECKS_05 = (
+    ('lib', 'ui::recovery::tests::desktop_files_stay_queued_through_startup_inspection_and_review'),
     ('lib', 'workspace::source_runtime::publication::tests::source_root_census_revalidates_complete_publication_members_and_refuses_same_stamp_changes'),
     ('lib', 'server::native_save::tests::full_native_backup_folder_requires_a_different_save_directory'),
     ('lib', 'workspace::source_runtime::tests::inventory_validation_reports_contention_until_the_lock_is_released'),
