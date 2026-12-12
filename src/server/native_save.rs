@@ -144,6 +144,10 @@ pub(super) fn save(
     )?;
     let mut inventory = lease.freeze_inventory(pool, &active)?;
     inventory.check_replacement_backup_capacity()?;
+    // Even a new filename shares the folder's previous saves at publication.
+    if inventory.backup_bytes() >= captured.scene.disk_budget().limit() {
+        return Err(crate::file_safety::PREVIOUS_SAVE_STORE_FULL.into());
+    }
     control.progress("Preparing native Photoshop layers", 0, 0)?;
     let candidate = native_rows36::with_styles(
         &captured.scene,

@@ -14,7 +14,7 @@ pub(crate) use permissions::wide_absolute_file_path;
 pub(crate) const RESIDENT_FILE_BYTES: u64 = 256 * 1024 * 1024;
 pub(crate) const NATIVE_FILE_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 pub(crate) const PREVIOUS_SAVE_STORE_FULL: &str =
-    "Previous-save storage is full. The current file and backups were retained. Save As to a new file.";
+    "Previous-save storage is full. The current file and backups were retained. Save As to a new file in another folder.";
 
 #[derive(Clone, Copy)]
 enum FilePolicy {

@@ -20,6 +20,7 @@ CASES = (
 
 # Focused candidate checks use the same exact-name and pass-count guards.
 RECHECKS_05 = (
+    ('lib', 'server::native_save::tests::full_native_backup_folder_requires_a_different_save_directory'),
     ('lib', 'workspace::source_runtime::tests::inventory_validation_reports_contention_until_the_lock_is_released'),
     ('lib', 'recovery::tests::resident_autosave_recovers_layered_native16_at_raw_channel_limit'),
     ('lib', 'engine::native::worker::duplicate_tests::duplicate_native_forest_preserves_sources_remaps_ids_and_matches_rendered_history'),
@@ -50,8 +51,10 @@ def main():
     assert len(set(selected)) == len(selected)
     for target, name in selected:
         if target == 'lib':
-            module = name.rsplit('::', 1)[0].removesuffix('::tests')
+            module = name.rsplit('::', 1)[0]
             source = (root/'src'/module.replace('::', '/')).with_suffix('.rs')
+            if source.name == 'tests.rs' and not source.is_file():
+                source = source.parent.with_suffix('.rs')
         else:
             source = root/'tests'/f'{target}.rs'
         function = name.rsplit('::', 1)[-1]
