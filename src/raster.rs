@@ -185,7 +185,7 @@ mod samples16_serde {
                     }
                     let bytes = STANDARD.decode(data).map_err(serde::de::Error::custom)?;
                     if bytes.len() != (TILE * TILE * 8) as usize {
-                        return Err(serde::de::Error::custom("Invalid16-bit tile length"));
+                        return Err(serde::de::Error::custom("Invalid 16-bit tile length"));
                     }
                     let words = bytes
                         .chunks_exact(2)
@@ -216,7 +216,7 @@ impl Raster {
     pub fn new_depth(width: u32, height: u32, depth: u16) -> Self {
         assert!(
             matches!(depth, 8 | 16),
-            "Supported raster depths are8 and16"
+            "Supported raster depths are 8 and 16 bits"
         );
         let mut r = Self::new(width, height);
         r.depth = depth;
@@ -225,7 +225,7 @@ impl Raster {
     pub fn is16(&self) -> bool {
         self.depth == 16
     }
-    /// Promote explicit8-bit source samples without any full-canvas allocation.
+    /// Convert between native sample depths without allocating a full canvas.
     pub fn convert_depth(&mut self, depth: u16) {
         if depth == 16 {
             self.promote16();
@@ -361,26 +361,26 @@ impl Raster {
     }
     /// Allocated support envelope, clipped to raster bounds without scanning pixels.
     pub fn tile_bounds(&self) -> Option<[i32; 4]> {
-        let keys: Box<dyn Iterator<Item = &(u32, u32)> + '_> = if self.is16() {
-            Box::new(self.samples16.keys())
-        } else {
-            Box::new(self.tiles.keys())
-        };
-        let mut b = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
-        for &(tx, ty) in keys {
-            if tx >= self.width.div_ceil(TILE) || ty >= self.height.div_ceil(TILE) {
-                continue;
+        let mut bounds = None;
+        let mut include = |&(tx, ty): &(u32, u32)| {
+            if tx < self.width.div_ceil(TILE) && ty < self.height.div_ceil(TILE) {
+                let x = tx * TILE;
+                let y = ty * TILE;
+                let tile = [
+                    x as i32,
+                    y as i32,
+                    x.saturating_add(TILE).min(self.width) as i32,
+                    y.saturating_add(TILE).min(self.height) as i32,
+                ];
+                bounds = Some(bounds.map_or(tile, |b| crate::engine::reframe_scope::union(b, tile)));
             }
-            let x = tx * TILE;
-            let y = ty * TILE;
-            b = [
-                b[0].min(x as i32),
-                b[1].min(y as i32),
-                b[2].max((x + TILE).min(self.width) as i32),
-                b[3].max((y + TILE).min(self.height) as i32),
-            ];
+        };
+        if self.is16() {
+            self.samples16.keys().for_each(&mut include);
+        } else {
+            self.tiles.keys().for_each(&mut include);
         }
-        (b[0] != i32::MAX).then_some(b)
+        bounds
     }
     pub(crate) fn changed_tile_keys(&self, before: &Self) -> BTreeSet<(u32, u32)> {
         fn changed<T>(

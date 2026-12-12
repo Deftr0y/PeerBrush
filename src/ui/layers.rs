@@ -485,11 +485,6 @@ impl LayerDrag {
         } else {
             format!("{destination} · at end")
         };
-        self.target = order
-            .indices()
-            .iter()
-            .position(|&index| doc.layer(index).unwrap().id() == self.id)
-            .unwrap_or(0);
         self.commands = commands;
         let plan = Arc::new(LayerDropPlan {
             parent: parent.map(str::to_owned),
@@ -560,7 +555,11 @@ impl PeerBrush {
             1.
         }
     }
-    pub(super) fn begin_rename<'a>(&mut self, _doc: impl Into<DocumentView<'a>>, id: &str) {
+    pub(super) fn begin_rename<'a>(&mut self, doc: impl Into<DocumentView<'a>>, id: &str) {
+        let doc = doc.into();
+        if self.busy || doc.read_only() {
+            return;
+        }
         if self.edit_worker.pending() {
             self.message = "An edit is still being applied; wait for its result".into();
             return;
@@ -571,27 +570,16 @@ impl PeerBrush {
                 return;
             }
         }
-        let (document, revision, name) = {
-            let e = self.shared.lock().unwrap();
-            let view = crate::engine::view::current(&e);
-            let Some(layer) = view.find_layer(id) else {
-                return;
-            };
-            (
-                view.id().to_owned(),
-                view.revision(),
-                layer.name().to_owned(),
-            )
-        };
+        let Some(layer) = doc.find_layer(id) else { return };
         self.select_content(id);
         self.layer_clipboard = true;
         self.layer_drag = None;
         self.rename_edit = Some(RenameEdit {
-            document,
+            document: doc.id().to_owned(),
             layer: id.into(),
-            original: name.clone(),
-            text: name,
-            revision,
+            original: layer.name().to_owned(),
+            text: layer.name().to_owned(),
+            revision: doc.revision(),
             focus: true,
         });
     }
@@ -773,7 +761,7 @@ impl PeerBrush {
         mask_thumb: Option<&TextureHandle>,
         tree: &TreeInfo<'_>,
         reserved: bool,
-    ) -> Rect {
+    ) -> (Rect, Rect) {
         let doc = tree.doc;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0;
@@ -808,7 +796,6 @@ impl PeerBrush {
             if !show_details && eye.gained_focus() {
                 eye.scroll_to_me(None);
             }
-            self.eye_rects.insert(l.id().to_owned(), eye.rect);
             if eye.clicked() && !eye.clicked_by(egui::PointerButton::Primary)
                 && self.eye_sweep.is_none() && self.layer_drag.is_none()
             {
@@ -872,7 +859,7 @@ impl PeerBrush {
             // Keep row navigation, folder guides and visibility geometry during scroll.
             // Names, thumbnails and mask controls are needed only in the viewport.
             if !show_details {
-                return disclosure;
+                return (disclosure, eye.rect);
             }
             if let Some((icon, title)) = layer_type_icon(l) {
                 let (r, response) = ui.allocate_exact_size(Vec2::splat(30.0), egui::Sense::click());
@@ -893,7 +880,7 @@ impl PeerBrush {
                 )
                 .clicked()
             {
-                self.select_row(ui, doc, &tree.order, l.id());
+                self.select_row(ui, doc, tree.order, l.id());
             }
             if l.clip_to().is_some() {
                 ui.label(RichText::new("↳").color(MUTED))
@@ -964,7 +951,7 @@ impl PeerBrush {
                 );
                 let name = layer_hover(name, || tree.tooltip(l));
                 if name.clicked() {
-                    self.select_row(ui, doc, &tree.order, l.id());
+                    self.select_row(ui, doc, tree.order, l.id());
                     let time = ui.input(|i| i.time);
                     let modifiers = click_modifiers(ui);
                     let pointer = name.interact_pointer_pos().unwrap_or(name.rect.center());
@@ -1022,13 +1009,14 @@ impl PeerBrush {
                         let mut chain = vec![];
                         let mut parent = tree.parent(child);
                         for _ in 0..16 {
-                            let Some(ancestor) = parent.and_then(|id| doc.find_layer(id)) else {
+                            let Some(&index) = parent.and_then(|id| tree.ordinals.get(id)) else {
                                 break;
                             };
-                            chain.push(ancestor.id().to_owned());
+                            let ancestor = doc.layer(index).unwrap();
+                            chain.push(ancestor.id());
                             if ancestor.id() == l.id() {
                                 for id in chain {
-                                    self.collapsed.remove(&id);
+                                    self.collapsed.remove(id);
                                 }
                                 break;
                             }
@@ -1067,7 +1055,7 @@ impl PeerBrush {
                 let (_, r) = ui.allocate_space(Vec2::splat(16.0));
                 icons::paint(ui.painter(), r, Icon::Lock, true);
             }
-            disclosure
+            (disclosure, eye.rect)
         })
         .inner
     }
@@ -1189,8 +1177,11 @@ impl PeerBrush {
             };
             (release_point, points)
         });
-        self.layer_rects.clear();
-        self.eye_rects.clear();
+        #[cfg(test)]
+        {
+            self.layer_rects.clear();
+            self.eye_rects.clear();
+        }
         let reserve = (ui.available_height() * 0.58).clamp(280.0, 480.0);
         let height = (ui.available_height() - reserve).max(46.0);
         egui::ScrollArea::vertical().max_height(height).auto_shrink([false,true]).show(ui,|ui| {
@@ -1236,7 +1227,8 @@ impl PeerBrush {
             let tree=TreeInfo::ordered(view,order,&self.selection_layers,visibility);
             let ordered=rows(view,tree.order,&open);
             let mut floating=None;
-            let mut anchors=HashMap::new();
+            let mut anchors = HashMap::new();
+            let mut eyes = Vec::new();
             let time=ui.input(|i| i.time);
             for (slot,(index,depth)) in ordered.iter().copied().enumerate() {
                 let l=view.layer(index).unwrap();let target=slot as f32*46.0;
@@ -1249,7 +1241,8 @@ impl PeerBrush {
                 let solo_opacity = self.solo_row_opacity(l.id());
                 let row_opacity = arrival * solo_opacity;
                 let rect=Rect::from_min_size(base+Vec2::new((1.0-arrival)*14.0,offset),Vec2::new(width,42.0));
-                self.layer_rects.insert(l.id().to_owned(),rect);
+                #[cfg(test)]
+                self.layer_rects.insert(l.id().to_owned(), rect);
                 let held=self.layer_drag.as_ref().is_some_and(|d|d.ids.iter().any(|id|id==l.id()));
                 let response=ui.interact(rect,ui.id().with((&doc.id(),l.id(),"row")),egui::Sense::click_and_drag());
                 let visible = ui.is_rect_visible(rect);
@@ -1262,9 +1255,21 @@ impl PeerBrush {
                 {
                     if !self.selection_layers.contains(l.id()) {self.select_content(l.id());}
                     let start=ui.input(|i|i.pointer.press_origin()).unwrap_or(rect.center());
-                    self.layer_drag=Some(LayerDrag {gesture:crate::engine::id(),document:doc.id().to_owned(),id:l.id().to_owned(),revision:doc.revision(),native:doc.native().map(|doc|doc.key()),offset:start.y-rect.top(),target:index,ids:crate::tree::roots_view(view,&self.selection_layers),commands:vec![],drop_plan:None});
+                    self.layer_drag = Some(LayerDrag {
+                        gesture: crate::engine::id(),
+                        document: doc.id().to_owned(),
+                        id: l.id().to_owned(),
+                        revision: doc.revision(),
+                        native: doc.native().map(|doc| doc.key()),
+                        offset: start.y - rect.top(),
+                        ids: crate::tree::roots_view(view, &self.selection_layers),
+                        commands: vec![],
+                        drop_plan: None,
+                    });
                 }
-                if response.clicked(){self.select_row(ui,view,&crate::tree::TreeOrder::original(view),l.id());}
+                if response.clicked() {
+                    self.select_row(ui, view, tree.order, l.id());
+                }
                 response.widget_info(|| egui::WidgetInfo::selected(
                     egui::WidgetType::Button, response.enabled(), self.selection_layers.contains(l.id()), l.name(),
                 ));
@@ -1307,11 +1312,16 @@ impl PeerBrush {
                         icons::paint_focus(ui, &response);
                     }
                     let editing = self.rename_edit.as_ref().is_some_and(|edit| edit.layer == l.id());
-                    let disclosure=ui.scope_builder(egui::UiBuilder::new().id_salt(l.id()).max_rect(rect.shrink2(Vec2::new(4.0,4.0))),|ui| {
+                    let (disclosure, eye) = ui.scope_builder(egui::UiBuilder::new().id_salt(l.id()).max_rect(rect.shrink2(Vec2::new(4.0,4.0))),|ui| {
                         ui.set_opacity(row_opacity);
                         self.layer_contents(ui,l,indent,visible || editing,thumb.as_ref(),mask_thumb.as_ref(),&tree,locked_by_ai)
                     }).inner;
-                    anchors.insert(l.id(),TreeAnchor {disclosure,ai,opacity:row_opacity});
+                    #[cfg(test)]
+                    self.eye_rects.insert(l.id().to_owned(), eye);
+                    if !sweep_points.is_empty() && ui.is_rect_visible(eye) {
+                        eyes.push((l.id(), eye));
+                    }
+                    anchors.insert(l.id(), TreeAnchor { disclosure, ai, opacity: row_opacity });
                 }
                 // Child controls own their primary interactions. Test the clipped row
                 // directly for secondary clicks, including over those controls.
@@ -1352,12 +1362,11 @@ impl PeerBrush {
                 let clip = ui.clip_rect();
                 let previous_count = sweep.ids.len();
                 for point in sweep_points {
-                    for (id, rect) in &self.eye_rects {
+                    for &(id, rect) in &eyes {
                         if !sweep.ids.contains(id)
-                            && rect.intersect(clip).is_positive()
                             && sweep_hits_eye(sweep.previous, point, rect.expand(1.).intersect(clip))
                         {
-                            sweep.ids.insert(id.clone());
+                            sweep.ids.insert(id.to_owned());
                         }
                     }
                     sweep.previous = point;
@@ -1498,7 +1507,6 @@ mod tests {
             id: ids[2].clone(),
             revision: before.revision,
             offset: 0.,
-            target: 0,
             ids: vec![ids[2].clone()],
             commands: vec![json!({"op":"layer.update", "layer":ids[2], "visible":false})],
             drop_plan: None,
@@ -1726,7 +1734,6 @@ mod tests {
             revision: view.revision(),
             native: None,
             offset: 0.,
-            target: 1,
             ids: vec![ids[1].clone()],
             commands: Vec::new(),
             drop_plan: None,
@@ -1898,7 +1905,7 @@ mod native_metadata_tests {
             app.layer_drag = Some(LayerDrag {
                 gesture: crate::engine::id(), document: view.id().into(), id: child.clone(),
                 revision: view.revision(), native: view.native().map(|doc| doc.key()),
-                offset: 0., target: 1, ids: vec![child.clone()],
+                offset: 0., ids: vec![child.clone()],
                 commands: vec![json!({"op":"layer.update","layer":child,"visible":false})],
                 drop_plan: None,
             });

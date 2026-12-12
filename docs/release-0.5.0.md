@@ -10,6 +10,7 @@ Unreleased. These notes describe source changes on `version/0.5`. Candidate veri
 
 ## Editing
 
+- Layer controls follow the selected row immediately. Creation controls are disabled while the project is busy or read-only.
 - Adjustment layers have a dedicated stack icon and a consistent default name. Existing names and names supplied when creating a layer are preserved.
 - Right-click a layer or folder and choose **Color** for presets or a custom RGB color. The custom picker previews the accent on the layer row and applies it with one undo step. Cyan and custom colors are preserved in PeerBrush editable sources.
 - Duplicating several layers and folders keeps each copy directly above its original, including when the selection spans folders or contains clipped layers.
@@ -21,5 +22,7 @@ Unreleased. These notes describe source changes on `version/0.5`. Candidate veri
 
 ## Photoshop files and responsiveness
 
+- Filtered and regional previews refresh when Photoshop Fill, Blend If or channel exclusions change during a draft.
+- PNG export checks for cancellation while preparing masks, effects and filters.
 - The protection report identifies unsupported document-level Photoshop settings. Protected documents show the saved composite at its original precision.
 - Layer thumbnails reuse the source metadata already available in the layer stack. Edits that retain the same display profile also reuse its digest.

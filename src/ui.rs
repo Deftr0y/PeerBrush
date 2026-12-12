@@ -245,7 +245,7 @@ fn eye_button(ui: &mut egui::Ui, visible: bool) -> egui::Response {
     crate::icons::button(
         ui,
         if visible { Icon::Eye } else { Icon::EyeOff },
-        "Show / hide layer",
+        if visible { "Hide layer" } else { "Show layer" },
     )
 }
 #[derive(PartialEq, Clone, Copy)]
@@ -587,7 +587,6 @@ struct LayerDrag {
     revision: u64,
     native: Option<crate::engine::native::DocumentKey>,
     offset: f32,
-    target: usize,
     ids: Vec<String>,
     commands: Vec<Value>,
     drop_plan: Option<Arc<layers::LayerDropPlan>>,
@@ -805,7 +804,9 @@ pub struct PeerBrush {
     transform_rects: [Option<Rect>; 4],
     color_editor: Option<color::Editor>,
     layer_drag: Option<LayerDrag>,
+    #[cfg(test)]
     layer_rects: HashMap<String, Rect>,
+    #[cfg(test)]
     eye_rects: HashMap<String, Rect>,
     layer_context: Option<(String, egui::menu::MenuRootManager)>,
     layer_color_edit: Option<layers::ColorEdit>,
@@ -1215,7 +1216,9 @@ impl PeerBrush {
             transform_rects: [None; 4],
             color_editor: None,
             layer_drag: None,
+            #[cfg(test)]
             layer_rects: HashMap::new(),
+            #[cfg(test)]
             eye_rects: HashMap::new(),
             layer_context: None,
             layer_color_edit: None,
@@ -3959,7 +3962,10 @@ impl PeerBrush {
             ui.close_menu();
         }
         ui.separator();
-        if ui.button("Rename").clicked() {
+        if ui.add_enabled(
+            !self.busy && !self.edit_worker.pending() && !doc.read_only(),
+            egui::Button::new("Rename"),
+        ).clicked() {
             self.begin_rename(doc, l.id());
             ui.close_menu();
         }
@@ -4348,12 +4354,11 @@ impl PeerBrush {
     }
     fn add_selected_masks<'a>(&mut self, doc: impl Into<DocumentView<'a>>) {
         let doc = doc.into();
-        let mut ids = self.selected_layer_ids(doc);
-        if !ids.contains(&self.selected) {
-            ids.push(self.selected.clone());
-        }
         let commands: Vec<_> = doc.layers()
-            .filter(|layer| ids.iter().any(|id|id==layer.id()) && layer.mask().is_none())
+            .filter(|layer| {
+                (layer.id() == self.selected || self.selection_layers.contains(layer.id()))
+                    && layer.mask().is_none()
+            })
             .map(|layer| json!({"op":"mask.add","layer":layer.id(),"value":255,"document_id":doc.id(),"source_revision":doc.revision()}))
             .collect();
         self.apply_action(
@@ -4388,7 +4393,7 @@ impl PeerBrush {
             self.select_channel(false);
         }
         let mask = ui.add_enabled(
-            has_mask || !doc.read_only(),
+            has_mask || (!doc.read_only() && !self.busy && !self.edit_worker.pending()),
             egui::Button::new(if has_mask { "Mask" } else { "Add mask" })
                 .selected(self.mask && has_mask)
                 .corner_radius(egui::CornerRadius {
@@ -4433,11 +4438,10 @@ impl PeerBrush {
                     .color(MUTED),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let folder = ui
-                    .add_enabled_ui(!self.busy && !doc.read_only(), |ui| {
-                        icons::button(ui, Icon::Folder, "Group selected layers · Ctrl/Cmd+G")
-                    })
-                    .inner;
+                if self.busy || self.edit_worker.pending() || doc.read_only() {
+                    ui.disable();
+                }
+                let folder = icons::button(ui, Icon::Folder, "Group selected layers · Ctrl/Cmd+G");
                 self.new_folder_rect = Some(folder.rect);
                 if folder.clicked() {
                     self.create_folder(doc);
@@ -4489,9 +4493,7 @@ impl PeerBrush {
             ui.add(egui::Label::new(RichText::new(&caption).size(11.).color(ACCENT)).truncate())
                 .on_hover_text(caption);
         }
-        ui.add_space(12.0);
-        let selected = doc.find_layer(&self.selected);
-        ui.add_space(8.0);
+        ui.add_space(20.0);
         ui.separator();
         ui.add_space(8.0);
         self.blend_hover = None;
@@ -4503,7 +4505,7 @@ impl PeerBrush {
         self.color_tab_rect = None;
         self.mask_tab_rect = None;
         self.effect_area_rect = None;
-        if let Some(l) = selected {
+        if let Some(l) = doc.find_layer(&self.selected) {
             if l.mask().is_none() {
                 self.select_channel(false);
                 self.mask_step = None;
@@ -4576,12 +4578,6 @@ impl PeerBrush {
                         self.color_stack(ui, l, doc);
                     } else if l.mask().is_some() {
                         self.mask_stack(ui, doc, l);
-                    } else {
-                        ui.label(
-                            RichText::new("Reveal. Hide. Refine.")
-                                .size(12.0)
-                                .color(MUTED),
-                        );
                     }
                 });
             ui.advance_cursor_after_rect(stack_rect);
@@ -6717,10 +6713,6 @@ impl PeerBrush {
                     self.drag_start = None;
                     self.live_gesture = None;
                 }
-                if i.key_pressed(egui::Key::Escape) {
-                    self.layer_drag = None;
-                    self.eye_sweep = None;
-                }
             });
         }
     }
@@ -7271,10 +7263,13 @@ impl PeerBrush {
             self.thumb_native = doc.native().is_some();
         }
         while let Some(reply) = self.thumb_worker.as_ref().and_then(|worker| worker.replies.try_recv().ok()) {
-            if self.thumb_pending.get(&reply.key) == Some(&reply.revision) {
-                self.thumb_pending.remove(&reply.key);
+            if doc.resident().is_none() || reply.document != doc.id()
+                || self.thumb_pending.get(&reply.key) != Some(&reply.revision)
+            {
+                continue;
             }
-            if doc.resident().is_some() && reply.document == doc.id() && reply.revision == doc.revision() {
+            self.thumb_pending.remove(&reply.key);
+            if reply.revision == doc.revision() {
                 if let Some((w, h, bytes)) = reply.pixels {
                     let image =
                         egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &bytes);
@@ -8610,7 +8605,6 @@ mod tests {
             id: app.selected.clone(),
             revision: 0,
             offset: 0.,
-            target: 0,
             ids: vec![app.selected.clone()],
             commands: vec![],
             drop_plan: None,
@@ -11295,7 +11289,8 @@ mod tests {
             Default::default(),
         );
         frame(&mut app, &ctx, vec![], Default::default());
-        assert_eq!(app.layer_drag.as_ref().unwrap().target, 2);
+        let drag = app.layer_drag.as_ref().unwrap();
+        assert_eq!(drag.commands.last().unwrap()["index"], 2);
         assert_eq!(app.shared.lock().unwrap().resident_state().expect("resident fixture").document.revision, doc.revision);
         assert!(app
             .transient

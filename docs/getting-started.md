@@ -1,12 +1,12 @@
 # Getting started
 
-PeerBrush 0.30.0 is an unpublished release candidate. For the earlier published builds, use the [Windows Store listing, MSIX 1.25.0.0](https://apps.microsoft.com/detail/9PNR6T1Q2ZL9) or [macOS and Linux release 0.26.0](https://github.com/Deftr0y/PeerBrush/releases/tag/v0.26.0). Launch PeerBrush and use the File menu to create, open, import, export or save a project.
+Choose your platform on the [official downloads page](https://peerbrush.com/downloads.html). See [package verification](release-packages.md) for checksums, signing status and platform requirements. Version 0.5.0 is in development. Features marked unreleased may be missing from published builds.
+
+Launch PeerBrush and use **File** to create, open, import, export or save a project.
 
 Unreleased: **File → About PeerBrush…** shows this running copy's version and source revision from its embedded build metadata. Development/prerelease, dirty local and unknown-source builds are identified. This information is independent of available downloads and does not check the network or change preferences, artwork or undo history.
 
 Unreleased: **File → New canvas** and the tab strip's **+** suggest a readable clipboard image's dimensions once per opening. The image is not pasted and the clipboard is not changed. Editing either dimension keeps your manual values; unavailable clipboard content keeps the current dimensions. Unsupported sizes are explained before creation. **Create canvas** opens a separate blank 8-bit or 16-bit project; **Cancel**, Escape and the dialog's close button keep existing artwork and history intact.
-
-For the Windows 0.25 folder, double-click **Start PeerBrush.cmd**. It uses a separate `PeerBrush-0.25.0` workspace under Local AppData. Existing project files remain at their original locations; earlier workspaces and recovery files are not moved automatically. The macOS package contains **PeerBrush.app**; the Linux package contains an executable `peerbrush`. See [package verification](release-packages.md) for checksums, signing status and platform requirements.
 
 **First launch:** PeerBrush asks whether to become your PSD/PSB editor. Choose **Use PeerBrush** to request the change or **Not now** to retain your current defaults. The choice is remembered in your per-user settings. Windows opens its Default apps settings for the final selection; macOS may ask for confirmation. On macOS, install first: open the DMG, drag PeerBrush onto Applications, eject the disk image, then open PeerBrush from Applications.
 

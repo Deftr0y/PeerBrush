@@ -87,25 +87,9 @@ fn dirty_padding(doc: &Document) -> Option<i32> {
     if doc.icc_profile.is_some() {
         return None;
     }
-    let gaussian = |radius| crate::effects::gaussian_radii(radius).iter().sum::<usize>() as i32;
-    let mut padding = crate::filters::reach(doc)?;
+    let mut padding = regions::color_reach(&doc.filters)?;
     for layer in &doc.layers {
-        for effect in layer.effects.iter().filter(|effect| effect.enabled) {
-            let reach = match effect.kind.as_str() {
-                "blur" => gaussian(crate::effects::number(&effect.settings, "radius", 8.)),
-                "bloom" => gaussian(crate::effects::number(&effect.settings, "spread", 12.)),
-                "levels" | "curves" | "adjust" | "color_balance" | "hsl" | "invert"
-                | "grayscale" | "posterize" | "threshold" | "channel_clamp"
-                | crate::effects::legacy_brightness::KIND | crate::effects::modern_brightness::KIND
-                | crate::effects::exposure::KIND | crate::effects::channel_mixer::KIND
-                | crate::effects::black_white::KIND | crate::effects::selective_color::KIND
-                | crate::effects::vibrance::KIND | crate::effects::photo_filter::KIND
-                | crate::effects::gradient_map::KIND | crate::effects::photoshop_color_balance::KIND
-                | crate::effects::photoshop_hue_saturation::KIND | crate::effects::color_lookup::KIND => 0,
-                _ => return None,
-            };
-            padding = padding.saturating_add(reach);
-        }
+        padding = padding.saturating_add(regions::color_reach(&layer.effects)?);
         if let Some(mask) = &layer.mask {
             padding = padding.saturating_add(mask_padding(mask)?);
         }
@@ -171,18 +155,18 @@ impl Cache {
             .iter()
             .filter(|(key, _)| !matches!(key.as_str(), "points" | "pressures"))
             .collect();
-        let key = serde_json::to_string(&serde_json::json!([
+        let key = serde_json::to_string(&(
             gesture,
-            base.id,
+            &base.id,
             base.revision,
             base.width,
             base.height,
             base.bit_depth,
             base.read_only,
             base.selection,
-            base.selection_polygon,
-            metadata
-        ]))
+            &base.selection_polygon,
+            metadata,
+        ))
         .map_err(|e| e.to_string())?;
         let reset = self.stroke.as_ref().is_none_or(|stroke| stroke.key != key);
         if reset {
@@ -459,7 +443,9 @@ impl Cache {
         let padding = mask_layer.map_or_else(|| dirty_padding(doc), |layer| {
             layer.mask.as_ref().map_or(Some(0), mask_padding)
         });
-        let compatible = padding.is_some()
+        let compatible = self.key.as_ref() == Some(&identity)
+            && dirty.is_some()
+            && padding.is_some()
             && if let Some(layer) = mask_layer {
                 self.prepared_mask.as_ref().is_some_and(|prepared| prepared.compatible(doc, layer))
             } else if doc.bit_depth == 16 {
@@ -467,11 +453,7 @@ impl Cache {
             } else {
                 self.prepared8.as_ref().is_some_and(|p| p.compatible(doc))
             };
-        if self.key.as_ref() != Some(&identity)
-            || dirty.is_none()
-            || padding.is_none()
-            || !compatible
-        {
+        if !compatible {
             let (width, height, bytes, _) = doc.preview_checked(None, edge, target, mask, check)?;
             self.key = Some(identity);
             self.width = width;
@@ -664,17 +646,7 @@ impl Cache {
 
 /// Baseline compositor retained for performance/equivalence measurements.
 pub fn reference(doc: &Document, edge: u32) -> Result<(u32, u32, Vec<u8>), String> {
-    crate::mask::validate_budget(&doc.layers)?;
-    let masks: Vec<_> = doc
-        .layers
-        .iter()
-        .map(|layer| {
-            layer
-                .mask
-                .as_ref()
-                .and_then(|mask| mask.prepare(layer.pixels.width, layer.pixels.height))
-        })
-        .collect();
+    let masks = crate::mask::prepare_layers(&doc.layers, &|| Ok(()))?;
     let colors = crate::effects::prepare(doc, &masks)?;
     let scale = (edge.clamp(1, 8192) as f32 / doc.width.max(doc.height) as f32).min(1.0);
     let width = ((doc.width as f32 * scale).round() as u32).max(1);

@@ -55,14 +55,7 @@ pub(crate) fn regional(
     if output[0] >= output[2] || output[1] >= output[3] {
         return Ok(Some(result));
     }
-    let reach = crate::preview::regions::mask_reach(mask);
-    let work = crate::preview::regions::window(output, reach, width, height);
-    let mut cropped = mask.clone();
-    for step in &mut cropped.steps {
-        if step.kind == "paint" {
-            step.pixels = crate::preview::regions::crop(&step.pixels, work, check)?;
-        }
-    }
+    let (work, cropped) = crate::preview::regions::mask_window(mask, output, width, height, check)?;
     let image = evaluate_checked(
         &cropped,
         (work[2] - work[0]) as u32,
@@ -70,12 +63,12 @@ pub(crate) fn regional(
         check,
     )?;
     let destination = Arc::make_mut(&mut result);
+    let len = (output[2] - output[0]) as usize;
     for y in output[1]..output[3] {
         check()?;
-        for x in output[0]..output[2] {
-            destination.pixels[y as usize * width as usize + x as usize] = image.pixels
-                [(y - work[1]) as usize * image.width as usize + (x - work[0]) as usize];
-        }
+        let from = (y - work[1]) as usize * image.width as usize + (output[0] - work[0]) as usize;
+        let to = y as usize * width as usize + output[0] as usize;
+        destination.pixels[to..to + len].copy_from_slice(&image.pixels[from..from + len]);
     }
     Ok(Some(result))
 }

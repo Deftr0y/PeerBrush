@@ -1,11 +1,12 @@
 //! Whole-composite editable filters. Derived images and COW cache identities are never sources.
 use crate::{
+    compositor::layout::RenderKey,
     depth16::{self, Image16},
     effects::{self, Effect, Image},
     engine::{id, Document},
     raster::Raster,
 };
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::{
     collections::{HashSet, VecDeque},
     sync::{Arc, Mutex, OnceLock},
@@ -44,6 +45,7 @@ pub(crate) fn region_plan(
 #[cfg(test)]
 mod regional_tests {
     use super::*;
+    use serde_json::json;
     use crate::{effects::regional::Frame, large_document::ResidentBudget, raster::backed::Region};
     #[test]
     fn regional_filters_preserve_source_validation_and_native_kernel_admission() {
@@ -85,30 +87,6 @@ mod regional_tests {
 }
 pub fn active(doc: &Document) -> bool {
     doc.filters.iter().any(|f| f.enabled && f.weight > 0.0)
-}
-/// Conservative finite support of the document stage, in native pixels.
-pub(crate) fn reach(doc: &Document) -> Option<i32> {
-    let mut reach = 0i32;
-    for filter in doc.filters.iter().filter(|f| f.enabled && f.weight > 0.) {
-        let padding = match filter.kind.as_str() {
-            "blur" => effects::gaussian_radii(effects::number(&filter.settings, "radius", 8.))
-                .iter()
-                .sum::<usize>() as i32,
-            "bloom" => effects::gaussian_radii(effects::number(&filter.settings, "spread", 12.))
-                .iter()
-                .sum::<usize>() as i32,
-            "levels" | "curves" | "adjust" | "color_balance" | "hsl" | "invert" | "grayscale"
-            | "posterize" | "threshold" | "channel_clamp" | effects::legacy_brightness::KIND
-            | effects::modern_brightness::KIND | effects::exposure::KIND
-            | effects::channel_mixer::KIND | effects::black_white::KIND
-            | effects::selective_color::KIND | effects::vibrance::KIND | effects::photo_filter::KIND
-            | effects::gradient_map::KIND | effects::photoshop_color_balance::KIND
-            | effects::photoshop_hue_saturation::KIND | effects::color_lookup::KIND => 0,
-            _ => return None,
-        };
-        reach = reach.saturating_add(padding);
-    }
-    Some(reach)
 }
 pub fn settings(kind: &str, value: &Value) -> Result<Value, String> {
     if !supports(kind) {
@@ -296,7 +274,7 @@ enum Output {
     Sixteen(Arc<Image16>),
 }
 struct Entry {
-    key: String,
+    key: Vec<u8>,
     sources: Vec<Raster>,
     output: Output,
     bytes: usize,
@@ -332,44 +310,7 @@ fn same_raster(a: &Raster, b: &Raster) -> bool {
             .zip(&b.samples16)
             .all(|((ak, a), (bk, b))| ak == bk && Arc::ptr_eq(a, b))
 }
-fn key(doc: &Document, filtered: bool) -> String {
-    // Every rendered property is explicit. COW tile handles below protect source
-    // identity even in an uncommitted draft or direct library-owned document.
-    json!([
-        doc.id,
-        doc.width,
-        doc.height,
-        doc.bit_depth,
-        filtered.then_some(&doc.filters),
-        doc.layers
-            .iter()
-            .map(|l| json!([
-                l.id,
-                l.kind,
-                l.parent,
-                l.clip_to,
-                l.visible,
-                l.opacity,
-                l.blend,
-                l.x,
-                l.y,
-                l.color,
-                l.effect_key,
-                l.effects,
-                l.mask.as_ref().map(|m| json!([
-                    m.enabled,
-                    m.cache_key,
-                    m.steps
-                        .iter()
-                        .map(|s| json!([s.id, s.kind, s.enabled, s.weight, s.value, s.settings]))
-                        .collect::<Vec<_>>()
-                ]))
-            ]))
-            .collect::<Vec<_>>()
-    ])
-    .to_string()
-}
-fn cached(doc: &Document, key: &str) -> Option<Output> {
+fn cached(doc: &Document, key: &[u8]) -> Option<Output> {
     let current = sources(doc);
     let mut cache = CACHE
         .get_or_init(|| Mutex::new(Cache::default()))
@@ -388,7 +329,7 @@ fn cached(doc: &Document, key: &str) -> Option<Output> {
     cache.entries.push_back(entry);
     Some(output)
 }
-fn retain(doc: &Document, key: String, output: Output) {
+fn retain(doc: &Document, key: Vec<u8>, output: Output) {
     let current = sources(doc);
     let output_bytes = match &output {
         Output::Eight(image) => image.bytes.len(),
@@ -406,10 +347,13 @@ fn retain(doc: &Document, key: String, output: Output) {
     }
     let snapshots = current
         .into_iter()
-        .map(|r| {
-            let mut r = r.clone();
-            r.retained = None;
-            r
+        .map(|r| Raster {
+            width: r.width,
+            height: r.height,
+            depth: r.depth,
+            tiles: r.tiles.clone(),
+            samples16: r.samples16.clone(),
+            retained: None,
         })
         .collect();
     if let Ok(mut cache) = CACHE.get_or_init(|| Mutex::new(Cache::default())).lock() {
@@ -432,35 +376,37 @@ fn retain(doc: &Document, key: String, output: Output) {
         });
     }
 }
+#[cfg(test)]
 pub(crate) fn prepare8(doc: &Document) -> Result<Arc<Image>, String> {
     prepare8_checked(doc, &|| Ok(()))
 }
 pub(crate) fn prepare8_checked(doc: &Document, check: &crate::render::Check<'_>) -> Result<Arc<Image>, String> {
     check()?;
     validate(doc)?;
-    let output_key = key(doc, true);
+    let output_key = RenderKey::Filtered.encode(doc)?;
     if let Some(Output::Eight(image)) = cached(doc, &output_key) {
         return Ok(image);
     }
-    let raw_key = key(doc, false);
+    let raw_key = RenderKey::Composite.encode(doc)?;
     let raw = if let Some(Output::Eight(image)) = cached(doc, &raw_key) {
         image
     } else {
-        let mut original = doc.clone();
-        original.filters.clear();
-        let (width, height, bytes, _) = original.preview_native8_checked(
-            None, doc.width.max(doc.height), None, false, check,
-        )?;
+        crate::raster::check_size(doc.width, doc.height)?;
+        let masks = crate::mask::prepare_layers(&doc.layers, check)?;
+        let colors = effects::prepare_checked(doc, &masks, check)?;
+        let plan = crate::compositor::Plan::new(doc, &masks, &colors);
         let image = Arc::new(Image {
-            width,
-            height,
-            bytes,
+            width: doc.width,
+            height: doc.height,
+            bytes: crate::render::rgba(doc.width, doc.height, check, |x, y| {
+                plan.sample(0, x as i32, y as i32)
+            })?,
         });
         retain(doc, raw_key, Output::Eight(image.clone()));
         image
     };
     check()?;
-    let mut image = (*raw).clone();
+    let mut image = Arc::unwrap_or_clone(raw);
     for filter in &doc.filters {
         check()?;
         effects::apply_effect(&mut image, filter, None)?;
@@ -470,30 +416,34 @@ pub(crate) fn prepare8_checked(doc: &Document, check: &crate::render::Check<'_>)
     retain(doc, output_key, Output::Eight(image.clone()));
     Ok(image)
 }
+#[cfg(test)]
 pub(crate) fn prepare16(doc: &Document) -> Result<Arc<Image16>, String> {
     prepare16_checked(doc, &|| Ok(()))
 }
 pub(crate) fn prepare16_checked(doc: &Document, check: &crate::render::Check<'_>) -> Result<Arc<Image16>, String> {
     check()?;
     validate(doc)?;
-    let output_key = key(doc, true);
+    let output_key = RenderKey::Filtered.encode(doc)?;
     if let Some(Output::Sixteen(image)) = cached(doc, &output_key) {
         return Ok(image);
     }
-    let raw_key = key(doc, false);
+    let raw_key = RenderKey::Composite.encode(doc)?;
     let raw = if let Some(Output::Sixteen(image)) = cached(doc, &raw_key) {
         image
     } else {
-        let mut original = doc.clone();
-        original.filters.clear();
-        let image = Arc::new(depth16::render_crop_checked(
-            &original, [0, 0, doc.width as i32, doc.height as i32], check,
-        )?);
+        let plan = depth16::Plan16::new_checked(doc, check)?;
+        let image = Arc::new(Image16 {
+            width: doc.width,
+            height: doc.height,
+            words: crate::render::rgba(doc.width, doc.height, check, |x, y| {
+                plan.pixel(x as i32, y as i32)
+            })?,
+        });
         retain(doc, raw_key, Output::Sixteen(image.clone()));
         image
     };
     check()?;
-    let mut image = (*raw).clone();
+    let mut image = Arc::unwrap_or_clone(raw);
     for filter in &doc.filters {
         check()?;
         depth16::color::apply_effect(&mut image, filter, None)?;

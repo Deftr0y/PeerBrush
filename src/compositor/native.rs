@@ -2,6 +2,7 @@
 //! prepared source/derived regions; sampling performs no backing-file I/O.
 //! Editable definitions supplement the captured current raster. Reading that
 //! raster never rerenders text/vector sources or resolves unavailable fonts.
+use super::layout::Kind;
 use crate::{
     engine::{
         native::LayerMetadata,
@@ -1175,14 +1176,6 @@ impl<P: Precision> PreparedLayers<P> for RawLayers<'_> {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Kind {
-    Raster,
-    Fill,
-    Group(usize),
-    Adjustment,
-}
-
 /// A conservative map of document tiles that may contain rendered color.
 pub(crate) struct RasterTiles {
     size: [u32; 2],
@@ -1528,7 +1521,7 @@ impl<'a> Topology<'a> {
         parents
             .try_reserve(count + 1)
             .map_err(|_| "Composition folder index allocation refused")?;
-        parents.insert(None, 0);
+        parents.insert(None, (0, None));
         let mut group_owner = Vec::new();
         group_owner
             .try_reserve_exact(count + 1)
@@ -1549,7 +1542,7 @@ impl<'a> Topology<'a> {
                 return Err("Unsupported regional blend mode".into());
             }
             if layer.kind() == "group" {
-                parents.insert(Some(layer.id()), group_owner.len());
+                parents.insert(Some(layer.id()), (group_owner.len(), None));
                 group_owner.push(Some(i));
             }
         }
@@ -1578,6 +1571,9 @@ impl<'a> Topology<'a> {
                     return Err("Cyclic or too-deep regional hierarchy".into());
                 }
                 let owner = *ids.get(id).ok_or("Unknown regional ancestor")?;
+                if layers[owner].kind() != "group" {
+                    return Err("Regional parent is not a folder".into());
+                }
                 kept |= root == Some(owner);
                 parent = layers[owner].parent();
             }
@@ -1605,29 +1601,20 @@ impl<'a> Topology<'a> {
         clip_base.try_reserve_exact(count)
             .map_err(|_| "Composition clipping bases allocation refused")?;
         clip_base.resize(count, None);
-        for (i, layer) in layers.iter().enumerate() {
-            let parent = if root == Some(i) {
-                None
+        // Track the nearest unclipped sibling in each original folder, including
+        // hidden bases and folders outside the requested export subtree.
+        for (i, layer) in layers.iter().enumerate().rev() {
+            let (_, below) = parents.get_mut(&layer.parent()).ok_or("Unknown regional parent folder")?;
+            if layer.clip_to().is_some() {
+                clip_base[i] = *below;
             } else {
-                layer.parent()
-            };
-            let group = *parents
-                .get(&parent)
-                .ok_or("Unknown regional parent folder")?;
-            parent_group.push(group);
-            let mut parent = layer.parent();
-            let mut depth = 0;
-            while let Some(id) = parent {
-                depth += 1;
-                if depth > 16 || id == layer.id() {
-                    return Err("Cyclic or too-deep regional hierarchy".into());
-                }
-                let owner = *ids.get(id).ok_or("Unknown regional ancestor")?;
-                if layers[owner].kind() != "group" {
-                    return Err("Regional parent is not a folder".into());
-                }
-                parent = layers[owner].parent();
+                *below = Some(i);
             }
+        }
+        for (i, layer) in layers.iter().enumerate() {
+            let parent = if root == Some(i) { None } else { layer.parent() };
+            let group = parents[&parent].0;
+            parent_group.push(group);
             if layer.blend() == "pass_through"
                 && (layer.kind() != "group"
                     || layer.clip_to().is_some()
@@ -1636,22 +1623,17 @@ impl<'a> Topology<'a> {
                 return Err("Invalid pass-through regional folder".into());
             }
             kinds.push(match layer.kind() {
-                "group" => Kind::Group(parents[&Some(layer.id())]),
+                "group" => Kind::Group(parents[&Some(layer.id())].0),
                 "fill" => Kind::Fill,
                 "adjustment" => Kind::Adjustment,
                 _ => Kind::Raster,
             });
             if let Some(id) = layer.clip_to() {
-                let base = (i + 1..count)
-                    .find(|&j| {
-                        layers[j].parent() == layer.parent() && layers[j].clip_to().is_none()
-                    })
-                    .ok_or("Regional clipping has no base")?;
+                let base = clip_base[i].ok_or("Regional clipping has no base")?;
                 let b = &layers[base];
                 if b.id() != id || b.kind() == "adjustment" || b.blend() == "pass_through" {
                     return Err("Regional clipping base is inconsistent".into());
                 }
-                clip_base[i] = Some(base);
                 if active[i] && !active[base] {
                     // Raw raster previews sample the layer before clipping.
                     if raw_preview && root == Some(i) {
@@ -2007,7 +1989,7 @@ impl<'a, P: Precision, S: PreparedLayers<P>> Plan<'a, P, S> {
         }
         for &i in &self.topology.clips[base] {
             if i < above {
-                continue;
+                break;
             }
             let excluded = self.topology.opacity[i].3;
             if excluded == crate::psd::blend_channels::ALL {
@@ -2051,7 +2033,7 @@ impl<'a, P: Precision, S: PreparedLayers<P>> Plan<'a, P, S> {
         let (mut out, inherited) = backdrop;
         for &i in &self.topology.groups[group] {
             if i < above {
-                continue;
+                break;
             }
             let layer = &self.topology.layers[i];
             let excluded = inherited | self.topology.opacity[i].3;

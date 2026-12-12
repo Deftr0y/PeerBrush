@@ -396,17 +396,11 @@ impl Document {
             })?;
             return Ok((w, h, bytes, rect));
         }
-        let layer = if let Some(target) = target {
-            Some(
-                self.layers
-                    .iter()
-                    .find(|l| l.id == target)
-                    .ok_or("Layer no longer exists")?,
-            )
-        } else {
-            None
-        };
-        if let Some(layer) = layer.filter(|_| mask) {
+        let target_index = target
+            .map(|id| self.layers.iter().position(|l| l.id == id).ok_or("Layer no longer exists"))
+            .transpose()?;
+        if let Some(index) = target_index.filter(|_| mask) {
+            let layer = &self.layers[index];
             let prepared = crate::mask::prepare_layers(std::slice::from_ref(layer), check)?;
             let bytes = crate::render::rgba(w, h, check, |x, y| {
                 let sx = rect[0] + (x as f32 / scale) as i32;
@@ -432,38 +426,15 @@ impl Document {
                 return Ok((w, h, bytes, rect));
             }
         }
-        let target_index = target.and_then(|id| self.layers.iter().position(|l| l.id == id));
         let plan = crate::compositor::Plan::new(self, &prepared, &colors);
         let root = plan.group(None);
         let bytes = crate::render::rgba(w, h, check, |x, y| {
             let sx = rect[0] + (x as f32 / scale) as i32;
             let sy = rect[1] + (y as f32 / scale) as i32;
-            let p = if let Some(l) = layer {
-                if let Some(image) = target_index.and_then(|i| colors[i].as_ref()) {
-                    if crate::effects::canvas_frame(l) {
-                        image.get(sx, sy)
-                    } else {
-                        image.get(sx - l.x, sy - l.y)
-                    }
-                } else if l.kind == "fill" {
-                    if sx >= l.x
-                        && sy >= l.y
-                        && sx < l.x + l.pixels.width as i32
-                        && sy < l.y + l.pixels.height as i32
-                    {
-                        l.color
-                    } else {
-                        [0; 4]
-                    }
-                } else if l.kind == "group" {
-                    plan.sample(plan.group(Some(&l.id)), sx, sy)
-                } else {
-                    l.pixels.get(sx - l.x, sy - l.y)
-                }
-            } else {
-                plan.sample(root, sx, sy)
-            };
-            p
+            match target_index {
+                Some(index) => plan.layer(index, sx, sy),
+                None => plan.sample(root, sx, sy),
+            }
         })?;
         Ok((w, h, bytes, rect))
     }

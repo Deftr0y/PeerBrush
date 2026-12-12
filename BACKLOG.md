@@ -66,6 +66,7 @@ The [0.5 owner intake](https://github.com/Deftr0y/PeerBrush/blob/15da63fe42a821e
 - **05 Folder icon.** Show the composited contents inside the icon. Use the shared renderer with masks, visibility, nesting and actual pixels. Verify refresh on a child edit and no stale preview after a tab switch.
 - **08 Drag.** Show before, after and into-folder insertion, including collapsed folders and multi-selection. The committed tree and rendered canvas must match the preview. Reject folders into their own descendants, honor locks/reservations and verify one-step undo. [Historical tree behavior](FOLLOWUPS.MD#implemented-work-and-historical-acceptance-records) · [Layer panel](src/ui.rs)
 - Folder icons request the existing rendered group preview. Outdenting over a nested row now uses the actual top-level anchor. Verify both against rendered native UI, especially a child edit, a collapsed folder and a different tab. [Layer panel](src/ui/layers.rs)
+- The [responsiveness audit](#pb-108) also covers selection, rename, visibility sweeps and thumbnail refresh. Verify the inspector follows a clicked row in the same frame, a sweep touches only visible eyes, and switching projects discards stale thumbnail replies.
 
 ### PB-049
 
@@ -137,6 +138,13 @@ Priority numbers in this section preserve the original reliability ordering. Hig
 **Investigate slow startup and editing responsiveness · Later · priority 1 · In progress**
 
 Reproduce and measure cold/warm startup, first present, editing, pan and tablet latency on an exact native build. Compare representative native 8/16-bit canvases and layer/effect counts and record hardware/cache conditions. [Historical criteria and evidence](https://github.com/Deftr0y/PeerBrush/blob/15da63fe42a821eabd805f33bcc49fcaa9f54260/FOLLOWUPS.MD#L541)
+
+**2026-12-12 · Project audit and cleanup · 0.5.0 unreleased** (`version/0.5`, based on `23b92ecd`). Review editing speed, usability and unnecessary duplication across the project. Source changes are in place. Native verification and timing remain open.
+
+- The 8-bit and 16-bit resident plans now share clipping, folder and sparse bounds indexes. Native regional composition finds the nearest clipping bases in one reverse pass. Filters render without cloning the document. Regional previews reuse effect order and engine padding calculations. PNG cancellation reaches mask, effect and filter preparation.
+- [Layer controls](#pb-029) follow the current selection and avoid per-frame row maps. The [preview](#pb-157) and filter keys now include Photoshop Fill, Blend If and channel exclusions. Added same-revision 8/16-bit regression cases in [filters](tests/filters.rs) and adjustment comparisons with the [reference compositor](src/compositor.rs). Consolidated setup, compatibility and development guidance.
+- Linux x86_64 source checks passed. Parsed 838 first-party Rust files, 134 Python files, 11 JSON files, 6 TOML files and 4 lockfiles. All 2,925 source manifest paths exist, including all 726 Rust files under `src`. Local links in the edited guides resolve. Git whitespace checks passed.
+- No build, test run, native UI check or benchmark for this source. Rust 1.92.0 and native JPEG XL build tools were unavailable. Verify reference pixel parity, full versus regional masked strokes, draft blending changes, layer interactions and export cancellation on a matching build before promotion.
 
 ### PB-122
 

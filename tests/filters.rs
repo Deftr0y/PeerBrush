@@ -338,6 +338,36 @@ fn document_resize_maps_spatial_filter_sources_and_rejects_invalid_bounds_atomic
 }
 
 #[test]
+fn draft_blending_changes_refresh_filtered_and_regional_pixels_at_the_same_revision() {
+    for depth in [8, 16] {
+        let mut e = fixture(depth);
+        edit(&mut e, json!({"op":"filter.add","kind":"invert"}));
+        let mut doc = e.resident_state().expect("resident fixture").document.clone();
+        let baseline = native(&doc);
+        let dirty = Some([0, 0, 1, 1]);
+        for (key, data) in [
+            ("iOpa", vec![0; 4]),
+            ("brst", vec![0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2]),
+            ("@rng", vec![250, 250, 255, 255, 0, 0, 255, 255]),
+        ] {
+            let mut cache = peerbrush::preview::Cache::default();
+            cache.render(&doc, "draft", dirty, 8, None, false).unwrap();
+            doc.layers[0].psd_metadata.push(psd::LayerMetadata { key: key.into(), data });
+
+            let blank = native(&doc);
+            assert_ne!(blank, baseline, "{depth}-bit {key}");
+            assert!(blank.chunks_exact(4).all(|pixel| pixel[3] == 0));
+            let frame = cache.render(&doc, "draft", dirty, 8, None, false).unwrap();
+            assert!(frame.dirty.is_none(), "A layer-wide change needs a full redraw");
+            assert_eq!(frame.bytes, doc.preview(None, 8, None, false).unwrap().2);
+
+            doc.layers[0].psd_metadata.pop();
+            assert_eq!(native(&doc), baseline);
+        }
+    }
+}
+
+#[test]
 fn derived_cache_tracks_cow_sources_uncommitted_settings_and_composite_alpha() {
     for depth in [8, 16] {
         let mut e = fixture(depth);

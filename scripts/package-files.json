@@ -352,6 +352,7 @@
     "src/compatibility/native.rs",
     "src/compatibility/native/tests.rs",
     "src/compositor.rs",
+    "src/compositor/layout.rs",
     "src/compositor/native.rs",
     "src/compositor/native/derived.rs",
     "src/compositor/native/filters.rs",
