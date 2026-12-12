@@ -10,14 +10,13 @@ See [getting started](docs/getting-started.md), [AI connection setup](docs/mcp.m
 
 ## Build from corresponding source
 
-Extract `{{SOURCE_ARCHIVE}}`, install stable Rust and platform prerequisites, then run:
+Extract `{{SOURCE_ARCHIVE}}`. Install Rust 1.92.0, Python 3.11 or later and the [native JPEG XL prerequisites](docs/jpeg-xl-build.md). Run this command from the extracted source directory.
 
 ```sh
-cargo test --locked
-cargo build --release --locked
+python scripts/jxl_build.py -- build --release --locked --bin peerbrush
 ```
 
-Ubuntu builds need `libxkbcommon-dev`, `libwayland-dev`, `libxcb-shape0-dev` and `libxcb-xfixes0-dev`. Windows MSVC builds need Visual Studio C++ build tools; macOS needs Xcode command-line tools. Python 3.11 or newer is required for packaging scripts, not the desktop application. The source includes the vendored input adapter, engine/codec/protocol tests, shaders, artwork/fonts and optional segmentation integration.
+Ubuntu builds need `libxkbcommon-dev`, `libwayland-dev`, `libxcb-shape0-dev` and `libxcb-xfixes0-dev`. Windows MSVC builds need Visual Studio C++ build tools. macOS needs Xcode command-line tools. The source includes the vendored input adapter, engine/codec/protocol tests, shaders, artwork/fonts and optional segmentation integration.
 
 Release packaging requires a reviewed Git commit and the explicit policy in `scripts/package-files.json`. From a committed checkout run `python scripts/build_release.py`, then `python scripts/package.py`. See [archive policy](docs/packaging.md). An extracted source ZIP can build the app without Git metadata; preparing a new release archive requires committing the reviewed source in a new Git repository. Source and executable hashes in `release.json` identify package inputs; the release workflow separately enforces the build's source revision.
 

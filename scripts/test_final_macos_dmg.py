@@ -9,6 +9,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tomllib
 import unittest
 from unittest import mock
 import zipfile
@@ -20,6 +21,11 @@ from package import digest
 
 
 class InstalledSparkleReceipt(unittest.TestCase):
+    def test_upgrade_target_matches_the_release_source(self):
+        from sparkle_upgrade_evidence import TARGET_VERSION
+        manifest = pathlib.Path(__file__).resolve().parents[1] / 'Cargo.toml'
+        self.assertEqual(TARGET_VERSION, tomllib.loads(manifest.read_text(encoding='utf-8'))['package']['version'])
+
     def test_receipt_refuses_a_missing_case_different_artifact_or_another_run(self):
         from sparkle_upgrade_evidence import BASELINE_VERSION, CASES, TARGET_VERSION, validate
         commit, archive, image = 'a' * 40, 'b' * 64, 'c' * 64
@@ -29,7 +35,7 @@ class InstalledSparkleReceipt(unittest.TestCase):
         self.assertEqual(validate(record, commit, TARGET_VERSION, archive, image, '123'), record)
         for delta in [dict(cases=list(CASES[:-1])), dict(run_id='124'), dict(target_dmg_sha256='f' * 64),
                       dict(starting_dmg_sha256=image), dict(commit='0' * 40), dict(schema=True),
-                      dict(starting_version='0.30.1'), dict(version='0.4.1')]:
+                      dict(starting_version='0.30.1'), dict(version='0.4.0'), dict(version='0.4.1')]:
             with self.subTest(delta=delta), self.assertRaises(ValueError):
                 validate({**record, **delta}, commit, TARGET_VERSION, archive, image, '123')
 
