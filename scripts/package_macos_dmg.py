@@ -4,6 +4,7 @@ This never signs, notarizes, installs, publishes, or changes the original app.
 The image is not release-ready: image signing/notarization needs a separate gate.
 """
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -12,8 +13,10 @@ import plistlib
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 
 from package import digest, git, regular_file, release_version_order
@@ -345,13 +348,29 @@ def verify_image(image, mount, expected, verify_app=None, presentation_source=No
     finally:
         # Bind the device to this exact image before detaching the whole image,
         # including an unexpected second volume or a partially failed attach.
-        device = attached_image_device(image)
-        if device is not None:
-            run(['/usr/bin/hdiutil', 'detach', device])
-            if attached_image_device(image) is not None:
-                raise ValueError('DMG device remains attached; preserve the work directory')
+        detach_image(image)
         if mount.is_mount():
             raise ValueError('DMG remains mounted; preserve the work directory')
+
+
+def detach_image(image, runner=None):
+    device = attached_image_device(image)
+    if device is None:
+        return
+    # Finder can briefly hold the volume after closing the installer window.
+    for attempt in range(3):
+        try:
+            (runner or run)(['/usr/bin/hdiutil', 'detach', device])
+            break
+        except (ValueError, subprocess.CalledProcessError) as error:
+            cause = error.__cause__ or error
+            if attempt == 2 or not isinstance(cause, subprocess.CalledProcessError) or cause.returncode != errno.EBUSY:
+                raise
+            time.sleep(1 + attempt)
+            if attached_image_device(image) != device:
+                raise ValueError('DMG attachment changed during detach; preserve the work directory') from error
+    if attached_image_device(image) is not None:
+        raise ValueError('DMG device remains attached; preserve the work directory')
 
 
 def attached_image_device(image):

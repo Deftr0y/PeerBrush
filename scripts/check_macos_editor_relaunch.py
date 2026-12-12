@@ -8,7 +8,7 @@ import sys
 import time
 
 from package import digest
-from package_macos_dmg import attached_image_device
+from package_macos_dmg import attached_image_device, detach_image
 from prepare_site_release import DOWNLOAD, public_get
 from sign_macos import verify_native, verify_native_image
 from test_deb_version_upgrade import PROJECT_SIZE, png_samples
@@ -91,9 +91,7 @@ def exercise(app, work, executable_sha256, manual_upgrade=False, signed_team=Non
             subprocess.run(['/usr/bin/ditto', mount / 'PeerBrush.app', installed], check=True,
                            timeout=90, **options)
         finally:
-            device = attached_image_device(image.resolve())
-            if device is not None:
-                subprocess.run(['/usr/bin/hdiutil', 'detach', device], check=True, timeout=90, **options)
+            detach_image(image.resolve(), lambda command: subprocess.run(command, check=True, timeout=90, **options))
             if mount.is_mount():
                 raise ValueError('Published DMG remains mounted.')
         verify_native(installed, 'KU3Q7F9Q84', notarized=True)
