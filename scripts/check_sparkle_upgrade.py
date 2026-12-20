@@ -188,6 +188,15 @@ def run_case(case, server, starting, final):
         wait('initial project', lambda: pid_at(connection) == before.pid and pixels())
         saved = rpc('tool_settings', action='set', tool='brush', settings=dict(radius=31.5, opacity=0.375))['profile']
         saved_bytes = live_settings.read_bytes()
+        # Each scenario starts with a fresh profile. An outside click dismisses
+        # the default-editor modal without opening the File menu underneath.
+        choice = live_settings.with_name('associations.json')
+        if choice.exists() or choice.is_symlink():
+            raise ValueError('Expected an unanswered first-launch choice.')
+        ui(before.pid, 'click', 'Not now')
+        wait('first-launch preference', choice.is_file)
+        if choice.is_symlink() or json.loads(choice.read_bytes()) != {'version': 1, 'answered': True}:
+            raise ValueError('Declining the default-editor offer did not persist the expected choice.')
         ui(before.pid, 'click', 'File')
         ui(before.pid, 'click', 'Updates')
         ui(before.pid, 'see', 'Installed version ' + START)
