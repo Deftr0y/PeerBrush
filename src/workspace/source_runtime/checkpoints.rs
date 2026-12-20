@@ -613,13 +613,13 @@ impl SourceSession {
                 if crate::file_safety::link_count(&file)? != 1 {
                     return Err("Checkpoint alias retained".into());
                 }
-                (1, crate::file_safety::identity(&file)?, (0, 0))
-            } else if super::publication::recognized_name(&name) {
-                let file = crate::file_safety::open_native_identity(&path)
-                    .map_err(|_| "Publication member unavailable")?;
                 let identity = crate::file_safety::identity(&file)?;
-                journal_sha256 = self.check_publication_member(&name, identity, check)?;
-                (3, identity, (0, 0))
+                if super::publication::recognized_name(&name) {
+                    journal_sha256 = self.check_publication_member(&name, identity, check)?;
+                    (3, identity, (0, 0))
+                } else {
+                    (1, identity, (0, 0))
+                }
             } else {
                 return Err("Unknown checkpoint member type retained".into());
             };

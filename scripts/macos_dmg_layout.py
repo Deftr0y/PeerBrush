@@ -31,7 +31,7 @@ def presentation(root, source):
 
 def arrange(image, mount, run, support):
     """Finder writes its own native metadata on the final volume, then closes it."""
-    from package_macos_dmg import attached_image_device
+    from package_macos_dmg import detach_image
     mount.mkdir()
     try:
         attached = run(['/usr/bin/hdiutil', 'attach', str(image), '-mountpoint', str(mount),
@@ -75,11 +75,7 @@ end run'''
                 try: path.rmdir()
                 except OSError: pass
     finally:
-        device = attached_image_device(image)
-        if device is not None:
-            run(['/usr/bin/hdiutil', 'detach', device], timeout=120)
-            if attached_image_device(image) is not None:
-                raise ValueError('Installer layout volume remains attached; preserve work')
+        detach_image(image, run)
         if mount.is_mount():
             raise ValueError('Installer mount remains active; preserve work')
         if mount.exists():

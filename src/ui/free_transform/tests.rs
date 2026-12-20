@@ -107,6 +107,90 @@ fn open(app: &mut PeerBrush, ctx: &egui::Context) {
     workspace::key(app, ctx, SIZE, egui::Key::T, egui::Modifiers::COMMAND);
     assert!(app.free_transform.is_some(), "{}", app.message);
 }
+#[test]
+fn mask_arrow_matches_shared_move_and_undo_at_both_depths() {
+    for depth in [8, 16] {
+        for linked in [true, false] {
+            let (mut app, ctx) = workspace::fixture(depth);
+            let id = app.selected.clone();
+            let (before, history) = {
+                let mut engine = app.shared.lock().unwrap();
+                let mut commands = vec![json!({"op":"mask.add","layer":id})];
+                if !linked {
+                    commands.push(json!({"op":"mask.link","layer":id,"linked":false}));
+                }
+                engine.edit("human", &commands, None, None, "Mask").unwrap();
+                let doc = &mut engine.resident_state_mut().unwrap().document;
+                doc.layers[0].mask.as_mut().unwrap().steps[1]
+                    .pixels.set16(8, 8, [12347, 12347, 12347, 65535]);
+                (doc.clone(), engine.history_lengths()[0])
+            };
+            let expected = crate::engine::Engine::preview_edits(
+                before.clone(),
+                &[json!({"op":"move","layer":id,"mask":true,"dx":1,"dy":0,"selection_only":false})],
+            ).unwrap();
+            assert_ne!(before.export_png().unwrap(), expected.export_png().unwrap());
+            app.mask = true;
+            app.zoom = if linked { 0.5 } else { 3.0 };
+            app.select_tool(Tool::Move);
+            frame(&mut app, &ctx, vec![]);
+            workspace::key(&mut app, &ctx, SIZE, egui::Key::ArrowRight, Default::default());
+            let mut engine = app.shared.lock().unwrap();
+            let moved = &engine.resident_state().unwrap().document;
+            assert_eq!(engine.history_lengths()[0], history + 1);
+            assert_eq!(moved.export_png().unwrap(), expected.export_png().unwrap());
+            assert_eq!(moved.layers[0].x, before.layers[0].x + if linked { 1 } else { 0 });
+            engine.undo("human").unwrap();
+            let restored = &engine.resident_state().unwrap().document;
+            assert_eq!(restored.export_png().unwrap(), before.export_png().unwrap());
+            reference_mask_eq(&restored.layers[0].mask, &before.layers[0].mask);
+        }
+    }
+}
+
+#[test]
+fn arrow_move_uses_document_pixels_and_free_transform_arrows_change_only_the_draft() {
+    let (mut app, ctx) = workspace::fixture(16);
+    app.recovery.open = false;
+    app.zoom = 2.5;
+    app.select_tool(Tool::Move);
+    frame(&mut app, &ctx, vec![]);
+    let (before, history) = {
+        let engine = app.shared.lock().unwrap();
+        let layer = &engine.resident_state().unwrap().document.layers[0];
+        ([layer.x, layer.y], engine.history_lengths())
+    };
+    workspace::key(&mut app, &ctx, SIZE, egui::Key::ArrowRight, Default::default());
+    {
+        let mut engine = app.shared.lock().unwrap();
+        let layer = &engine.resident_state().unwrap().document.layers[0];
+        assert_eq!([layer.x, layer.y], [before[0] + 1, before[1]]);
+        assert_eq!(engine.history_lengths()[0], history[0] + 1);
+        engine.undo("human").unwrap();
+        engine.edit("human", &[json!({"op":"selection","kind":"rectangle","rect":[4,4,8,8]})],
+            None, None, "Select pixels").unwrap();
+    }
+    frame(&mut app, &ctx, vec![]);
+    workspace::key(&mut app, &ctx, SIZE, egui::Key::ArrowRight, Default::default());
+    {
+        let mut engine = app.shared.lock().unwrap();
+        let doc = &engine.resident_state().unwrap().document;
+        assert_eq!(doc.selection, Some([5, 4, 9, 8]));
+        engine.undo("human").unwrap();
+    }
+    open(&mut app, &ctx);
+    settle(&mut app, &ctx);
+    let history = app.shared.lock().unwrap().history_lengths();
+    workspace::key(&mut app, &ctx, SIZE, egui::Key::ArrowUp, Default::default());
+    assert_eq!(app.free_transform.as_ref().unwrap().values.offset, [0., -1.]);
+    app.free_transform.as_mut().unwrap().set_mode(Tool::Rotate);
+    workspace::key(&mut app, &ctx, SIZE, egui::Key::ArrowRight, Default::default());
+    assert_eq!(app.free_transform.as_ref().unwrap().values.angle, 0.1);
+    app.free_transform.as_mut().unwrap().set_mode(Tool::Scale);
+    workspace::key(&mut app, &ctx, SIZE, egui::Key::ArrowRight, Default::default());
+    assert_eq!(app.free_transform.as_ref().unwrap().values.scale, [1.01; 2]);
+    assert_eq!(app.shared.lock().unwrap().history_lengths(), history);
+}
 fn settle(app: &mut PeerBrush, ctx: &egui::Context) -> egui::FullOutput {
     settle_size(app, ctx, SIZE)
 }

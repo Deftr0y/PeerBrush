@@ -1,50 +1,14 @@
 //! Gesture-local derived images. Re-evaluate padded source windows, retaining untouched output.
 //! These buffers never modify global caches, document rasters, history or saved sources.
 use crate::{
-    compositor::Plan,
+    compositor::{layout::{mask_layout, RenderKey}, Plan},
     depth16::{Gray16, Image16, Plan16},
     effects::{self, Image},
-    engine::{Document, Mask},
+    engine::{Document, Mask, MaskStep},
     mask::GrayMask,
     raster::Raster,
 };
-use serde_json::{json, Value};
 use std::sync::Arc;
-
-fn mask_layout(mask: &Mask) -> Value {
-    json!([mask.enabled, mask.steps.iter().map(|s| json!([
-        s.id, s.kind, s.enabled, s.weight, s.value, s.settings, s.pixels.width, s.pixels.height,
-    ])).collect::<Vec<_>>()])
-}
-
-fn layout(doc: &Document) -> Value {
-    json!([
-        doc.width,
-        doc.height,
-        doc.bit_depth,
-        doc.psd_rgb8_multiply,
-        doc.filters,
-        doc.layers
-            .iter()
-            .map(|l| json!([
-                l.id,
-                l.kind,
-                l.parent,
-                l.clip_to,
-                l.x,
-                l.y,
-                l.pixels.width,
-                l.pixels.height,
-                l.visible,
-                l.opacity,
-                l.blend,
-                l.color,
-                l.effects,
-                l.mask.as_ref().map(mask_layout)
-            ]))
-            .collect::<Vec<_>>()
-    ])
-}
 
 pub(crate) fn intersect(area: [i32; 4], width: u32, height: u32) -> [i32; 4] {
     [
@@ -66,7 +30,7 @@ pub(crate) fn window(area: [i32; 4], reach: i32, width: u32, height: u32) -> [i3
         height,
     )
 }
-pub(crate) fn crop(source: &Raster, rect: [i32; 4], check: &crate::render::Check<'_>) -> Result<Raster, String> {
+fn crop(source: &Raster, rect: [i32; 4], check: &crate::render::Check<'_>) -> Result<Raster, String> {
     let mut out = Raster::new_depth(
         (rect[2] - rect[0]) as u32,
         (rect[3] - rect[1]) as u32,
@@ -84,35 +48,55 @@ pub(crate) fn crop(source: &Raster, rect: [i32; 4], check: &crate::render::Check
     }
     Ok(out)
 }
-fn gaussian(value: f32) -> i32 {
-    effects::gaussian_radii(value).iter().sum::<usize>() as i32
+
+pub(crate) fn mask_window(
+    mask: &Mask,
+    output: [i32; 4],
+    width: u32,
+    height: u32,
+    check: &crate::render::Check<'_>,
+) -> Result<([i32; 4], Mask), String> {
+    let reach = super::mask_padding(mask).ok_or("Mask requires full preview")?;
+    let work = window(output, reach, width, height);
+    let mut steps = Vec::with_capacity(mask.steps.len());
+    for step in mask.steps.iter().filter(|step| step.enabled && step.weight > 0.) {
+        check()?;
+        if step.kind == "paint" {
+            // Cropping replaces the entire raster. Avoid cloning its full tile index.
+            steps.push(MaskStep {
+                pixels: crop(&step.pixels, work, check)?,
+                id: step.id.clone(),
+                kind: step.kind.clone(),
+                enabled: step.enabled,
+                weight: step.weight,
+                value: step.value,
+                settings: step.settings.clone(),
+            });
+        } else {
+            steps.push(step.clone());
+        }
+    }
+    Ok((work, Mask {
+        steps,
+        enabled: mask.enabled,
+        linked: mask.linked,
+        cache_key: mask.cache_key.clone(),
+    }))
 }
-pub(crate) fn mask_reach(mask: &Mask) -> i32 {
-    mask.steps
-        .iter()
-        .filter(|s| s.enabled)
-        .map(|s| match s.kind.as_str() {
-            "gaussian" => gaussian(effects::number(&s.settings, "radius", 8.)),
-            "blur" if s.value >= 0.5 => 3 * ((s.value.round().clamp(1., 64.) as i32 + 2) / 3),
-            _ => 0,
-        })
-        .sum()
+
+/// Resident styles use the whole canvas, even when their native kernel is local.
+pub(super) fn color_reach(stack: &[effects::Effect]) -> Option<i32> {
+    let mut padding = 0i32;
+    for effect in stack.iter().filter(|effect| effect.enabled && effect.weight > 0.) {
+        if effects::styles::contains(&effect.kind) || effect.kind == "liquify" {
+            return None;
+        }
+        let reach = effects::regional::reach(&effect.kind, &effect.settings).ok()?;
+        padding = padding.saturating_add(reach);
+    }
+    Some(padding)
 }
-fn color_reach(layer: &crate::engine::Layer) -> i32 {
-    layer
-        .effects
-        .iter()
-        .filter(|e| e.enabled)
-        .map(|e| match e.kind.as_str() {
-            "blur" => gaussian(effects::number(&e.settings, "radius", 8.)),
-            "bloom" => gaussian(effects::number(&e.settings, "spread", 12.)),
-            _ => 0,
-        })
-        .sum()
-}
-fn order(doc: &Document) -> Vec<usize> {
-    crate::compositor::effect_order(doc)
-}
+
 fn local(area: [i32; 4], layer: &crate::engine::Layer) -> [i32; 4] {
     [
         area[0].saturating_sub(layer.x),
@@ -128,15 +112,17 @@ enum MaskImage {
 }
 
 pub(super) struct PreparedMask {
-    layout: Value,
+    layout: Vec<u8>,
     key: Option<String>,
     image: MaskImage,
 }
 
 impl PreparedMask {
-    fn layout(doc: &Document, layer: &crate::engine::Layer) -> Value {
-        json!([doc.width, doc.height, doc.bit_depth, layer.id, layer.x, layer.y,
-            layer.pixels.width, layer.pixels.height, layer.mask.as_ref().map(mask_layout)])
+    fn layout(doc: &Document, layer: &crate::engine::Layer) -> Result<Vec<u8>, String> {
+        serde_json::to_vec(&(
+            doc.width, doc.height, doc.bit_depth, &layer.id, layer.x, layer.y,
+            layer.pixels.width, layer.pixels.height, layer.mask.as_ref().map(mask_layout),
+        )).map_err(|error| error.to_string())
     }
 
     pub fn new(doc: &Document, layer: &crate::engine::Layer, check: &crate::render::Check<'_>) -> Result<Self, String> {
@@ -145,11 +131,11 @@ impl PreparedMask {
         } else {
             MaskImage::Eight(crate::mask::prepare_layers(std::slice::from_ref(layer), check)?.pop().flatten())
         };
-        Ok(Self { layout: Self::layout(doc, layer), key: layer.mask.as_ref().map(|m| m.cache_key.clone()), image })
+        Ok(Self { layout: Self::layout(doc, layer)?, key: layer.mask.as_ref().map(|m| m.cache_key.clone()), image })
     }
 
     pub fn compatible(&self, doc: &Document, layer: &crate::engine::Layer) -> bool {
-        self.layout == Self::layout(doc, layer)
+        Self::layout(doc, layer).is_ok_and(|layout| layout == self.layout)
     }
 
     pub fn matches_baseline(&self, doc: &Document, layer: &crate::engine::Layer) -> bool {
@@ -183,47 +169,74 @@ impl PreparedMask {
         [value, value, value, 255]
     }
 }
-fn keys(doc: &Document) -> Vec<(String, Option<String>)> {
-    doc.layers
-        .iter()
-        .map(|l| {
-            (
-                l.effect_key.clone(),
-                l.mask.as_ref().map(|m| m.cache_key.clone()),
-            )
-        })
-        .collect()
+
+pub(super) type Prepared8 = Prepared<GrayMask, Image>;
+pub(super) type Prepared16 = Prepared<Gray16, Image16>;
+
+pub(super) struct Prepared<M, I> {
+    layout: Vec<u8>,
+    keys: Vec<(String, Option<String>)>,
+    order: Vec<usize>,
+    pub masks: Vec<Option<Arc<M>>>,
+    pub colors: Vec<Option<Arc<I>>>,
 }
 
-pub(super) struct Prepared8 {
-    layout: Value,
-    keys: Vec<(String, Option<String>)>,
-    pub masks: Vec<Option<Arc<GrayMask>>>,
-    pub colors: Vec<Option<Arc<Image>>>,
-}
-impl Prepared8 {
-    pub fn matches_baseline(&self, doc: &Document) -> bool {
-        self.compatible(doc) && self.keys == keys(doc)
-    }
-    pub fn new(doc: &Document, check: &crate::render::Check<'_>) -> Result<Self, String> {
-        let masks = crate::mask::prepare_layers(&doc.layers, check)?;
-        let colors = effects::prepare_checked(doc, &masks, check)?;
+impl<M, I> Prepared<M, I> {
+    fn capture(
+        doc: &Document,
+        masks: Vec<Option<Arc<M>>>,
+        colors: Vec<Option<Arc<I>>>,
+    ) -> Result<Self, String> {
+        let keys = doc.layers.iter().map(|layer| (
+            layer.effect_key.clone(), layer.mask.as_ref().map(|mask| mask.cache_key.clone()),
+        )).collect();
         Ok(Self {
-            layout: layout(doc),
-            keys: keys(doc),
+            layout: RenderKey::Regional.encode(doc)?,
+            order: crate::compositor::effect_order(doc),
+            keys,
             masks,
             colors,
         })
     }
+
     pub fn compatible(&self, doc: &Document) -> bool {
-        self.layout == layout(doc)
+        RenderKey::Regional.encode(doc).is_ok_and(|layout| layout == self.layout)
+    }
+
+    pub fn matches_baseline(&self, doc: &Document) -> bool {
+        self.keys.len() == doc.layers.len()
+            && self.keys.iter().zip(&doc.layers).all(|((effect, mask), layer)| {
+                *effect == layer.effect_key && mask.as_ref() == layer.mask.as_ref().map(|m| &m.cache_key)
+            })
+            && self.compatible(doc)
+    }
+
+    fn refresh_keys(&mut self, doc: &Document) {
+        for ((effect, mask), layer) in self.keys.iter_mut().zip(&doc.layers) {
+            if *effect != layer.effect_key {
+                effect.clone_from(&layer.effect_key);
+            }
+            if let (Some(key), Some(source)) = (mask, &layer.mask) {
+                if *key != source.cache_key {
+                    key.clone_from(&source.cache_key);
+                }
+            }
+        }
+    }
+}
+
+impl Prepared8 {
+    pub fn new(doc: &Document, check: &crate::render::Check<'_>) -> Result<Self, String> {
+        let masks = crate::mask::prepare_layers(&doc.layers, check)?;
+        let colors = effects::prepare_checked(doc, &masks, check)?;
+        Self::capture(doc, masks, colors)
     }
     pub fn update(&mut self, doc: &Document, area: [i32; 4], check: &crate::render::Check<'_>) -> Result<(), String> {
         crate::mask::validate_budget(&doc.layers)?;
         effects::validate_budget(doc)?;
         for (i, layer) in doc.layers.iter().enumerate() {
             check()?;
-            if self.keys[i].1 != layer.mask.as_ref().map(|m| m.cache_key.clone()) {
+            if self.keys[i].1.as_ref() != layer.mask.as_ref().map(|m| &m.cache_key) {
                 self.masks[i] = match &layer.mask {
                     Some(m) => crate::mask::regional(
                         m,
@@ -237,7 +250,7 @@ impl Prepared8 {
                 };
             }
         }
-        for i in order(doc) {
+        for &i in &self.order {
             check()?;
             let layer = &doc.layers[i];
             if self.keys[i].0 == layer.effect_key || !effects::active(layer) {
@@ -259,27 +272,22 @@ impl Prepared8 {
             if output[0] >= output[2] || output[1] >= output[3] {
                 continue;
             }
-            let work = window(output, color_reach(layer), width, height);
+            let reach = color_reach(&layer.effects).ok_or("Effect requires full preview")?;
+            let work = window(output, reach, width, height);
             let (w, h) = ((work[2] - work[0]) as u32, (work[3] - work[1]) as u32);
-            let plan = Plan::new(doc, &self.masks, &self.colors);
-            let group = plan.group(Some(&layer.id));
+            let plan = matches!(layer.kind.as_str(), "group" | "adjustment")
+                .then(|| Plan::new(doc, &self.masks, &self.colors));
             let mut image = Image {
                 width: w,
                 height: h,
                 bytes: crate::render::rgba(w, h, check, |x, y| {
                     let (x, y) = (work[0] + x as i32, work[1] + y as i32);
-                    match layer.kind.as_str() {
-                        "fill" => layer.color,
-                        "group" => plan.sample(group, x, y),
-                        "adjustment" => crate::compositor::adjustment_input(
-                            doc,
-                            i,
-                            x,
-                            y,
-                            &self.masks,
-                            &self.colors,
-                        ),
-                        _ => layer.pixels.get(x, y),
+                    if let Some(plan) = &plan {
+                        plan.effect_input(i, x, y)
+                    } else if layer.kind == "fill" {
+                        layer.color
+                    } else {
+                        layer.pixels.get(x, y)
                     }
                 })?,
             };
@@ -302,39 +310,21 @@ impl Prepared8 {
                 dest.bytes[to..to + len].copy_from_slice(&image.bytes[from..from + len]);
             }
         }
-        self.keys = keys(doc);
+        self.refresh_keys(doc);
         Ok(())
     }
 }
-pub(super) struct Prepared16 {
-    layout: Value,
-    keys: Vec<(String, Option<String>)>,
-    pub masks: Vec<Option<Arc<Gray16>>>,
-    pub colors: Vec<Option<Arc<Image16>>>,
-}
 impl Prepared16 {
-    pub fn matches_baseline(&self, doc: &Document) -> bool {
-        self.compatible(doc) && self.keys == keys(doc)
-    }
     pub fn new(doc: &Document, check: &crate::render::Check<'_>) -> Result<Self, String> {
-        crate::depth16::validate_budget(doc)?;
         let masks = crate::depth16::prepare_masks_checked(doc, check)?;
         let colors = crate::depth16::prepare_with_masks_checked(doc, &masks, check)?;
-        Ok(Self {
-            layout: layout(doc),
-            keys: keys(doc),
-            masks,
-            colors,
-        })
-    }
-    pub fn compatible(&self, doc: &Document) -> bool {
-        self.layout == layout(doc)
+        Self::capture(doc, masks, colors)
     }
     pub fn update(&mut self, doc: &Document, area: [i32; 4], check: &crate::render::Check<'_>) -> Result<(), String> {
         crate::depth16::validate_budget(doc)?;
         for (i, layer) in doc.layers.iter().enumerate() {
             check()?;
-            if self.keys[i].1 != layer.mask.as_ref().map(|m| m.cache_key.clone()) {
+            if self.keys[i].1.as_ref() != layer.mask.as_ref().map(|m| &m.cache_key) {
                 self.masks[i] = crate::depth16::mask::regional(
                     layer,
                     self.masks[i].take(),
@@ -343,7 +333,7 @@ impl Prepared16 {
                 )?;
             }
         }
-        for i in order(doc) {
+        for &i in &self.order {
             check()?;
             let layer = &doc.layers[i];
             if self.keys[i].0 == layer.effect_key || !effects::active(layer) {
@@ -365,20 +355,22 @@ impl Prepared16 {
             if output[0] >= output[2] || output[1] >= output[3] {
                 continue;
             }
-            let work = window(output, color_reach(layer), width, height);
+            let reach = color_reach(&layer.effects).ok_or("Effect requires full preview")?;
+            let work = window(output, reach, width, height);
             let (w, h) = ((work[2] - work[0]) as u32, (work[3] - work[1]) as u32);
-            let plan = Plan16::with_prepared(doc, &self.masks, &self.colors);
-            let group = plan.group(Some(&layer.id));
+            let plan = matches!(layer.kind.as_str(), "group" | "adjustment")
+                .then(|| Plan16::with_prepared(doc, &self.masks, &self.colors));
             let mut image = Image16 {
                 width: w,
                 height: h,
                 words: crate::render::rgba(w, h, check, |x, y| {
                     let (x, y) = (work[0] + x as i32, work[1] + y as i32);
-                    match layer.kind.as_str() {
-                        "fill" => layer.color.map(|v| u16::from(v) * 257),
-                        "group" => plan.sample(group, x, y),
-                        "adjustment" => plan.adjustment_input(i, x, y),
-                        _ => layer.pixels.get16(x, y),
+                    if let Some(plan) = &plan {
+                        plan.effect_input(i, x, y)
+                    } else if layer.kind == "fill" {
+                        layer.color.map(|v| u16::from(v) * 257)
+                    } else {
+                        layer.pixels.get16(x, y)
                     }
                 })?,
             };
@@ -401,7 +393,7 @@ impl Prepared16 {
                 dest.words[to..to + len].copy_from_slice(&image.words[from..from + len]);
             }
         }
-        self.keys = keys(doc);
+        self.refresh_keys(doc);
         Ok(())
     }
 }
@@ -415,7 +407,7 @@ pub(super) fn filtered8(
     crate::filters::validate(doc)?;
     let work = window(
         output,
-        crate::filters::reach(doc).ok_or("Filter requires full preview")?,
+        color_reach(&doc.filters).ok_or("Filter requires full preview")?,
         doc.width,
         doc.height,
     );
@@ -447,7 +439,7 @@ pub(super) fn filtered16(
     crate::filters::validate(doc)?;
     let work = window(
         output,
-        crate::filters::reach(doc).ok_or("Filter requires full preview")?,
+        color_reach(&doc.filters).ok_or("Filter requires full preview")?,
         doc.width,
         doc.height,
     );

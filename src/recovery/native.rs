@@ -46,8 +46,8 @@ pub(super) fn catalog(
 ) -> Result<Catalog, String> {
     check()?;
     let runtime = workspace
-        .try_lock()
-        .map_err(|_| "Workspace is busy")?
+        .lock()
+        .map_err(|_| "Recovery workspace is unavailable")?
         .source_runtime
         .clone();
     let Some(runtime) = runtime else {

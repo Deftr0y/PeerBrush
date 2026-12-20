@@ -173,6 +173,7 @@ fn grouping_preserves_native_roster_and_visible_subtree_order_through_atomic_his
             let mut state = DocumentAuthority::from_native(native.clone(), 4).unwrap();
             let command = json!({"op":"group.create_selected","layers":ids,"name":"Folder"});
             let mut expected = Engine::preview_edits(original.clone(), &[command.clone()]).unwrap();
+            expected.revision = original.revision + 1;
             assert_eq!(
                 expected
                     .layers

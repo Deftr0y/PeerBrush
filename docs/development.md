@@ -1,6 +1,6 @@
 # Development
 
-Start with the [development guide](development-guide.md) for branch naming, pull requests, build setup, acceptance checks and release promotion. This page records implementation details and verification history. See the [0.26 development queue](development-0.26.md) for unreleased work.
+Start with the [development guide](development-guide.md) for branch naming, pull requests, build setup, acceptance checks and release promotion. This page records implementation details and verification history. See the [0.5 checklist](../BACKLOG.md#05-owner-checklist) for unreleased work.
 
 ## Selection and mask refinement (PB-063)
 
@@ -14,27 +14,13 @@ Selective task undo uses three-way source deltas, applied in reverse batch order
 
 Successful compensation is one new chronological history entry, so undo restores the precise pre-compensation state and redo reapplies it. Original batch revisions mark compensated entries; fresh batches on the same task can be undone separately. Tasks that exceed the retained 40 history entries are explicitly refused rather than partially reverted. Derived keys refresh independently; PSD sources contain no task history or caches. Engine/protocol/native checks cover interleaved native pixels and masks, independent effect settings, strict conflicts, created/deleted sources, reservations, stale revisions and chronological undo/redo.
 
-Use stable Rust with native platform build prerequisites. The desktop shell uses egui/eframe and wgpu; document edits, PSD handling, and transports remain separate modules.
+## Build and document storage
 
-```sh
-cargo test
-cargo run
-cargo build --release
-```
-
-On this Windows checkout, `scripts/dev.ps1` uses an isolated official GNU Rust distribution under `.dev-tools` with the bundled LLD linker. It does not change the user's persistent PATH or require Visual Studio. The toolchain is development-only and ignored by Git.
-
-```powershell
-.\scripts\dev.ps1 test
-.\scripts\dev.ps1 run
-.\scripts\dev.ps1 build
-```
+Use the pinned Rust 1.92.0 toolchain and [native JPEG XL prerequisites](jpeg-xl-build.md). Run the editor from the repository root with `python scripts/jxl_build.py -- run --locked --bin peerbrush`. The [development guide](development-guide.md) covers the release gate.
 
 Sparse raster tiles are copy-on-write, so snapshots share unchanged content. Atomic command batches validate reservations and conflicting revisions before mutation; failures restore the pre-batch document. History is bounded to 40 batches. Tile sources use compact base64 encoding streamed into compressed metadata, avoiding large temporary arrays. Metadata sources are compressed in PSD/PSB resource 4000, identified by `PeerBrush.v1` and `PBR1`; hashes guard against stale definitions after external edits.
 
 Initial limits: 8192 pixels per edge, 32×1024² canvas pixels, 100 editable layers, 512 MiB allocated raster tiles, 256 MiB PSD/PSB input and output, and supplementary-source serialization/decoding budgets of 128 MiB at 8 bits or 512 MiB at native16. These are separate limits; a valid canvas does not guarantee saveability. See the [larger-document investigation](large-document-investigation.md) for measured costs, current save boundaries and the streaming/out-of-core proposal.
-
-Roadmap: GPU tile compositor and incremental preview updates; text/vector source layers; non-destructive transforms; additional selection tools and subject segmentation; liquify distortion maps; selective task undo; isolated/pass-through group fidelity; remote connection and plugin support.
 
 Dependency and embedded-font licenses must accompany packaged builds. The application is GPL v3; dependencies retain their original licenses. CI builds and tests on Windows, macOS, and Linux. Cross-platform support is not considered validated until those jobs run successfully.
 

@@ -332,6 +332,44 @@ class Window:
                 and run(['xdotool', 'getwindowpid', window]) == str(self.pid),
                 'Capture interaction is not in the focused owned installed window.')
 
+    def check_arrow_move(self, project, index):
+        # Select the top painted row in the fixed 1360x900 disposable desktop.
+        self.capture(project, self.work / 'before-move.png', palette(index))
+        window = self.focused_window()
+
+        def send(*args):
+            self.check_focus(window)
+            run(['xdotool', *args])
+
+        def wait_edit(revision):
+            deadline = time.monotonic() + 10
+            while self.state(project)['document']['revision'] == revision:
+                require(time.monotonic() < deadline, 'Installed keyboard edit did not finish.')
+                time.sleep(0.1)
+
+        before = self.state(project)
+        original = self.export(project, self.work / 'move-original.png')
+        send('mousemove', '--sync', '--window', window, '1240', '246')
+        send('click', '1')
+        send('key', '--clearmodifiers', 'w')
+        send('key', '--clearmodifiers', 'Right')
+        wait_edit(before['document']['revision'])
+        moved = self.state(project)
+        shifted = self.export(project, self.work / 'move-right.png')
+        width, height, depth, pixels = original
+        pixel_bytes = 4 * (depth // 8)
+        stride = width * pixel_bytes
+        require(shifted[:3] == original[:3] and shifted != original and all(
+            shifted[3][row + pixel_bytes:row + stride] == pixels[row:row + stride - pixel_bytes]
+            for row in range(0, height * stride, stride)),
+            'Right did not shift the installed painted layer exactly one document pixel.')
+        send('key', '--clearmodifiers', 'ctrl+z')
+        wait_edit(moved['document']['revision'])
+        require(editable_snapshot(self.state(project)) == editable_snapshot(before)
+                and self.export(project, self.work / 'move-undo.png') == original,
+                'One keyboard undo did not restore the original layers and native samples.')
+        send('key', '--clearmodifiers', 'b')
+
     def acknowledge_duplicate(self, index, *, samples=None):
         window = self.focused_window()
         if samples is None:
@@ -538,6 +576,8 @@ def display_check(fixture):
                     'Real GUI history did not restore original native sources and samples.')
             for _ in range(2):
                 window.guarded('history', project, action='redo', feedback='request')
+            if index == len(CELLS) - 1 and facts['expected']['version'] == '0.5.0':
+                window.check_arrow_move(project, index)
             window.guarded('edit', project, commands=[dict(op='fill', layer=layer, rect=[0, 0, 1, 1],
                 color=[1, 3, 5, 255])], feedback='request')
             window.guarded('history', project, action='undo', feedback='request')

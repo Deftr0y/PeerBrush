@@ -52,7 +52,7 @@ pub(in crate::recovery) fn checkpoint(
     check: &dyn Fn() -> Result<(), String>,
 ) -> Result<Outcome, String> {
     if !DISCARD_AVAILABLE {
-        return Err("Native autosave retention is unavailable on this platform; existing recoveries retained".into());
+        return Err("Native autosave retention is unavailable on this platform. Save your changes to a PSD or PSB. Existing recoveries are intact.".into());
     }
     let runtime = workspace::native_dispatch::runtime_for(shared)?;
     if previous.is_some_and(|saved| !Arc::ptr_eq(&saved.runtime, &runtime)) {

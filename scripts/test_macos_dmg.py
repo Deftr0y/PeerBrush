@@ -1,4 +1,5 @@
 """Synthetic portable DMG tests; Apple commands never run in this suite."""
+import errno
 import json
 import pathlib
 import plistlib
@@ -123,6 +124,29 @@ class Preparation(unittest.TestCase):
 
 
 class ImageRoundTrip(unittest.TestCase):
+    @mock.patch.object(dmg.time, 'sleep')
+    def test_busy_detach_rechecks_the_device_and_never_forces(self, sleep):
+        disk = '/dev/disk98'
+        command = ['/usr/bin/hdiutil', 'detach', disk]
+        busy = subprocess.CalledProcessError(errno.EBUSY, command)
+        wrapped = ValueError('hdiutil failed')
+        wrapped.__cause__ = busy
+        with mock.patch.object(dmg, 'attached_image_device', side_effect=[disk, disk, None]), \
+                mock.patch.object(dmg, 'run', side_effect=[wrapped, None]) as run:
+            dmg.detach_image('test.dmg')
+            self.assertEqual(run.call_args_list, [mock.call(command)] * 2)
+            sleep.assert_called_once_with(1)
+        with mock.patch.object(dmg, 'attached_image_device', side_effect=[disk, '/dev/disk99']):
+            runner = mock.Mock(side_effect=busy)
+            with self.assertRaisesRegex(ValueError, 'attachment changed'):
+                dmg.detach_image('test.dmg', runner)
+            runner.assert_called_once_with(command)
+        with mock.patch.object(dmg, 'attached_image_device', return_value=disk):
+            runner = mock.Mock(side_effect=busy)
+            with self.assertRaises(subprocess.CalledProcessError):
+                dmg.detach_image('test.dmg', runner)
+            self.assertEqual(runner.call_args_list, [mock.call(command)] * 3)
+
     def test_partial_attach_failure_detaches_and_detach_failure_is_not_hidden(self):
         for detach_failure in [False, True]:
             with self.subTest(detach_failure=detach_failure), tempfile.TemporaryDirectory() as temporary:

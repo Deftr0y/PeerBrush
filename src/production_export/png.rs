@@ -13,37 +13,28 @@ fn prepared<T>(
     use_pixels: impl FnOnce(&Sample<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
     super::size(doc.width, doc.height)?;
-    control.check()?;
+    let check = || control.check();
+    check()?;
     if doc.bit_depth == 16 {
         if crate::filters::active(doc) {
-            let image = crate::filters::prepare16(doc)?;
+            let image = crate::filters::prepare16_checked(doc, &check)?;
             control.check()?;
             return use_pixels(&|x, y| image.get(x, y));
         }
-        let plan = crate::depth16::Plan16::new(doc)?;
+        let plan = crate::depth16::Plan16::new_checked(doc, &check)?;
         control.check()?;
         use_pixels(&|x, y| plan.pixel(x, y))
     } else if doc.bit_depth == 8 {
         if crate::filters::active(doc) {
-            let image = crate::filters::prepare8(doc)?;
+            let image = crate::filters::prepare8_checked(doc, &check)?;
             if (image.width, image.height) != (doc.width, doc.height) {
                 return Err("Export render did not retain native dimensions".into());
             }
             control.check()?;
             return use_pixels(&|x, y| image.get(x, y).map(u16::from));
         }
-        crate::mask::validate_budget(&doc.layers)?;
-        let masks = doc
-            .layers
-            .iter()
-            .map(|layer| {
-                layer
-                    .mask
-                    .as_ref()
-                    .and_then(|mask| mask.prepare(layer.pixels.width, layer.pixels.height))
-            })
-            .collect::<Vec<_>>();
-        let colors = crate::effects::prepare(doc, &masks)?;
+        let masks = crate::mask::prepare_layers(&doc.layers, &check)?;
+        let colors = crate::effects::prepare_checked(doc, &masks, &check)?;
         let plan = crate::compositor::Plan::new(doc, &masks, &colors);
         let root = plan.group(None);
         control.check()?;

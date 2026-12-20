@@ -105,8 +105,16 @@ fn duplicate_native_forest_preserves_sources_remaps_ids_and_matches_rendered_his
             (
                 vec!["B", "A", "a_base", "A"],
                 vec![
-                    "b_child", "outer", "a_clip", "a_base", "A copy", "a_clip", "a_base", "B copy",
-                    "b_child", "A", "B", "outside",
+                    "b_child", "outer", "a_clip", "a_base", "A copy", "a_clip", "a_base", "A",
+                    "B copy", "b_child", "B", "outside",
+                ],
+            ),
+            // A clipped forest must not pull copies from other folders to its position.
+            (
+                vec!["A", "b_child"],
+                vec![
+                    "b_child copy", "b_child", "outer", "a_clip", "a_base", "A copy", "a_clip",
+                    "a_base", "A", "B", "outside",
                 ],
             ),
             (
@@ -126,6 +134,8 @@ fn duplicate_native_forest_preserves_sources_remaps_ids_and_matches_rendered_his
         ] {
             let command = json!({"op":"layer.duplicate","layers":ids});
             let mut expected = Engine::preview_edits(original.clone(), &[command.clone()]).unwrap();
+            // The native candidate carries the next revision before publication.
+            expected.revision = original.revision + 1;
             assert_eq!(
                 expected
                     .layers
@@ -285,6 +295,7 @@ fn duplicate_and_transform_address_the_new_root_in_one_native_batch() {
             json!({"op":"move","layer":id,"dx":7,"dy":4,"selection_only":false}),
         ];
         let mut expected = Engine::preview_edits(original.clone(), &commands).unwrap();
+        expected.revision = original.revision + 1;
         let cache = LegacyTileCache::new(&runtime.resident(), 32).unwrap();
         let mut staged = CapturedScene::from_parts(original.clone(), "repeat-duplicate".into(), vec![], None, None)
             .stage(&runtime, &cache, &|| Ok(())).unwrap();

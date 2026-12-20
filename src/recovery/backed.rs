@@ -1413,9 +1413,16 @@ mod tests {
     #[cfg(windows)]
     fn native_autosave_keeps_three_versions_deduplicates_and_cleans_saved_work() {
         for depth in [8, 16] {
-            let f = Fixture::new();
-            let workspace = install_autosave_document(&f, depth);
+            let mut f = Fixture::new();
             let shared = f.shared.as_ref().unwrap();
+            // Publication needs room for the source, staged PSD and final file together.
+            f.connection
+                .as_ref()
+                .unwrap()
+                .configure_native_sources(None, true)
+                .unwrap();
+            f.runtime = Some(crate::workspace::native_dispatch::runtime_for(shared).unwrap());
+            let workspace = install_autosave_document(&f, depth);
             let mut versions = crate::recovery::Versions::new();
             let source = shared
                 .lock()
@@ -1479,7 +1486,22 @@ mod tests {
                     assert_eq!(before.pixel16(x, y).unwrap(), after.pixel16(x, y).unwrap());
                 }
             }
-            crate::server::save(shared, &f.base.join("Saved native work.psd")).unwrap();
+            let path = f.base.join("Saved native work.psd");
+            let snapshot = shared.lock().unwrap().doc_snapshot();
+            let report = crate::compatibility::report_snapshot(&snapshot).unwrap();
+            let review = report.data();
+            assert!(review.save_allowed && review.has_editability_losses);
+            let error = crate::server::save(shared, &path).unwrap_err();
+            assert!(error.contains("accept_editability_loss"));
+            assert!(!path.exists());
+            crate::server::save_accepted_source(
+                shared,
+                &path,
+                &review.document_id,
+                review.revision,
+                false,
+            )
+            .unwrap();
             let saved_key = shared.lock().unwrap().native_document().unwrap().key();
             crate::recovery::checkpoint(&workspace, &f.base, &mut versions);
             assert!(crate::recovery::catalog_in(&workspace, &f.base, &|| Ok(()))
@@ -1499,7 +1521,7 @@ mod tests {
                     .registered_count(),
                 0
             );
-            assert!(f.base.join("Saved native work.psd").is_file());
+            assert!(path.is_file());
         }
     }
     #[test]

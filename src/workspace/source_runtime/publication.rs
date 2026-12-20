@@ -273,12 +273,7 @@ impl<'a> PublicationIntent<'a> {
             .try_lock()
             .map_err(|_| "External intent readback is busy")?;
         // Contention is retryable; it must not latch a corruption diagnosis.
-        let state = self
-            .session
-            .runtime
-            .inventory
-            .try_lock()
-            .map_err(|_| "Source inventory is busy")?;
+        let state = self.session.lock_inventory()?;
         let result = (|| {
             let inventory = state.as_ref().ok_or("Source inventory unavailable")?;
             let entry = inventory

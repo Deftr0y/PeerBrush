@@ -646,6 +646,20 @@ impl SourceSession {
             .lock()
             .map_err(|_| "Source inventory check unavailable".into())
     }
+    fn lock_inventory(&self) -> Result<std::sync::MutexGuard<'_, Option<Inventory>>, String> {
+        let acquire = || self.runtime.inventory.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => INVENTORY_CHECK_BUSY.to_owned(),
+            TryLockError::Poisoned(_) => "Source inventory is unavailable".to_owned(),
+        });
+        // A thumbnail can hold this lock during an open, edit or undo. Retry only
+        // lock acquisition, never a mutation or an ownership check that failed.
+        match acquire() {
+            Err(error) if self.foreground.is_some() && error == INVENTORY_CHECK_BUSY => {
+                super::native_dispatch::retry_source_read(acquire)
+            }
+            result => result,
+        }
+    }
     fn check_inventory(&self) -> Result<(), String> {
         if self.runtime.tainted.load(Ordering::Acquire) {
             return Err(
@@ -654,14 +668,7 @@ impl SourceSession {
             );
         }
         let _check = self.serialize_inventory_access()?;
-        let state = self
-            .runtime
-            .inventory
-            .try_lock()
-            .map_err(|error| match error {
-                TryLockError::WouldBlock => INVENTORY_CHECK_BUSY,
-                TryLockError::Poisoned(_) => "Source inventory is unavailable",
-            })?;
+        let state = self.lock_inventory()?;
         let inventory = state.as_ref().ok_or("Source inventory is unavailable")?;
         self.runtime.validate_inventory(inventory)
     }
@@ -807,11 +814,7 @@ impl SourceSession {
     }
     fn reserve_directory(&self) -> Result<(), String> {
         let _check = self.serialize_inventory_access()?;
-        let mut state = self
-            .runtime
-            .inventory
-            .try_lock()
-            .map_err(|_| "Source inventory is busy")?;
+        let mut state = self.lock_inventory()?;
         let inventory = state.as_mut().ok_or("Source inventory is unavailable")?;
         if inventory.directories >= self.runtime.limits.max_files {
             return Err("Source directory inventory limit exceeded".into());
@@ -829,11 +832,7 @@ impl SourceSession {
             return Err("New source differs from its inventoried filesystem owner".into());
         }
         let weak = store.downgrade().map_err(|e| e.to_string())?;
-        let mut state = self
-            .runtime
-            .inventory
-            .try_lock()
-            .map_err(|_| "Source inventory is busy")?;
+        let mut state = self.lock_inventory()?;
         let inventory = state.as_mut().ok_or("Source inventory is unavailable")?;
         if inventory.locations.contains_key(&store.identity()) {
             return Err("Duplicate source identity retained".into());
@@ -1604,13 +1603,24 @@ mod tests {
         let context = PersistentRootContext::from_explicit_state(&connection).unwrap();
         let runtime = SourceRuntime::new(context, limits()).unwrap();
         let session = SourceReadSession::from(Arc::new(runtime.begin().unwrap()));
-        let held = runtime.inventory.lock().unwrap();
-        session.check_pinned_work().unwrap();
-        assert_eq!(session.check().unwrap_err(), INVENTORY_CHECK_BUSY);
-        drop(held);
+        let foreground = runtime.begin_foreground().unwrap();
+        for operation in [SourceSession::check, SourceSession::reserve_directory] {
+            let held = runtime.inventory.lock().unwrap();
+            session.check_pinned_work().unwrap();
+            assert_eq!(session.check().unwrap_err(), INVENTORY_CHECK_BUSY);
+            std::thread::scope(|scope| {
+                let check = scope.spawn(|| operation(&foreground));
+                while !check.is_finished() && foreground.inventory_check.try_lock().is_ok() {
+                    std::thread::yield_now();
+                }
+                drop(held);
+                check.join().unwrap().unwrap();
+            });
+        }
         session.check().unwrap();
         runtime.tainted.store(true, Ordering::Release);
         assert!(session.check_pinned_work().is_err());
+        assert!(foreground.check().is_err());
     }
 
     #[test]

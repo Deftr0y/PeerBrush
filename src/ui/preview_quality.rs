@@ -477,10 +477,10 @@ mod tests {
                 app.preview_quality.set(reduced).unwrap();
                 let before = {
                     let mut engine = app.shared.lock().unwrap();
-                    engine.resident_state_mut().expect("resident fixture").document = Document::new_depth(2048, 8, depth).unwrap();
+                    engine.resident_state_mut().expect("resident fixture").document = Document::new_depth(4096, 256, depth).unwrap();
                     engine.resident_state_mut().expect("resident fixture").document.layers[0]
                         .pixels
-                        .set16(2047, 4, [12347, 33559, 51237, 65535]);
+                        .set16(4095, 255, [12347, 33559, 51237, 65535]);
                     engine.resident_state().expect("resident fixture").document.clone()
                 };
                 app.selected = before.layers[0].id.clone();
@@ -488,7 +488,7 @@ mod tests {
                     vec![json!({"op":"layer.update","layer":app.selected,"opacity":0.5})];
                 let expected = Engine::preview_edits(before.clone(), &app.transient).unwrap();
                 app.request_preview(&ctx, &before);
-                let first = app.preview_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                let first = app.preview_rx.recv_timeout(Duration::from_secs(15)).unwrap();
                 let final_frame = if reduced {
                     assert_eq!(first.w, 1536);
                     if switch_off {
@@ -520,13 +520,13 @@ mod tests {
                             },
                         );
                     }
-                    app.preview_rx.recv_timeout(Duration::from_secs(5)).unwrap()
+                    app.preview_rx.recv_timeout(Duration::from_secs(15)).unwrap()
                 } else {
                     first
                 };
                 assert!(!final_frame.coarse);
                 assert!(final_frame.error.is_none(), "{:?}", final_frame.error);
-                assert_eq!((final_frame.w, final_frame.h), (2048, 8));
+                assert_eq!((final_frame.w, final_frame.h), (4096, 256));
                 assert_eq!(
                     final_frame.bytes,
                     expected.preview(None, 8192, None, false).unwrap().2
@@ -541,7 +541,7 @@ mod tests {
                     },
                     |ctx| app.request_preview(ctx, &before),
                 );
-                assert_eq!(app.texture.as_ref().unwrap().size(), [2048, 8]);
+                assert_eq!(app.texture.as_ref().unwrap().size(), [4096, 256]);
                 assert!(app.canvas_capture_ready((&before).into()));
                 let engine = app.shared.lock().unwrap();
                 assert_eq!(
