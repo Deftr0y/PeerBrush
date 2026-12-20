@@ -34,6 +34,8 @@ def wait(label, predicate, seconds=90):
 def ui(pid, action, text):
     def observe():
         result = subprocess.run([TEMP / 'lab-ui', str(pid), action, text], timeout=15, stderr=subprocess.DEVNULL)
+        if result.returncode == 3:
+            raise RuntimeError('The hosted Mac does not permit UI event delivery.')
         return result.returncode == 0
     wait('visible editor: ' + action + ' ' + text, observe)
 
@@ -114,6 +116,52 @@ def inspect_pair(version, paths):
     return stage / 'PeerBrush.app'
 
 
+def open_updates(pid, preferences, version):
+    # Each scenario starts with a fresh profile. An outside click dismisses
+    # the default-editor modal without opening the File menu underneath.
+    choice = preferences / 'associations.json'
+    if choice.exists() or choice.is_symlink():
+        raise ValueError('Expected an unanswered first-launch choice.')
+    ui(pid, 'click', 'Not now')
+    wait('first-launch preference', choice.is_file, 12)
+    if choice.is_symlink() or json.loads(choice.read_bytes()) != {'version': 1, 'answered': True}:
+        raise ValueError('Declining the default-editor offer did not persist the expected choice.')
+    ui(pid, 'click', 'File')
+    ui(pid, 'click', 'Updates')
+    ui(pid, 'see', 'Installed version ' + version)
+
+
+def menu_preflight(app=None):
+    """Exercise only the first-launch and menu input path. No upgrade evidence."""
+    if (sys.platform != 'darwin' or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted'
+            or os.environ.get('RUNNER_ARCH') != 'ARM64' or os.environ.get('GITHUB_JOB') not in ('macos-menu', 'native')):
+        raise ValueError('Requires an isolated, credential-free hosted Mac.')
+    work = TEMP / 'peerbrush-menu'
+    home, tmp = work / 'home', work / 'tmp'
+    for directory in (work, home, tmp):
+        directory.mkdir(mode=0o700)
+    options = dict(env=dict(HOME=str(home), TMPDIR=str(tmp), PATH='/usr/bin:/bin', LANG='en_US.UTF-8'),
+                   cwd=work, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    version = FINAL
+    if app is None:
+        from check_macos_editor_relaunch import install_previous
+        app = install_previous(work, home, options)
+        version = '0.30.1'
+    exe = app / 'Contents/MacOS/peerbrush'
+    process = subprocess.Popen([exe], stdout=subprocess.DEVNULL, **options)
+    try:
+        open_updates(process.pid, home / 'Library/Application Support/PeerBrush/Config/settings-v1', version)
+        print('The first-launch choice persisted and the Updates panel displayed the installed version.')
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=10)
+
+
 def run_case(case, server, starting, final):
     # Keep every app ancestor within the normal user's protected installation hierarchy.
     home = Path(tempfile.mkdtemp(prefix='PeerBrush-lab-', dir=Path.home()))
@@ -188,18 +236,7 @@ def run_case(case, server, starting, final):
         wait('initial project', lambda: pid_at(connection) == before.pid and pixels())
         saved = rpc('tool_settings', action='set', tool='brush', settings=dict(radius=31.5, opacity=0.375))['profile']
         saved_bytes = live_settings.read_bytes()
-        # Each scenario starts with a fresh profile. An outside click dismisses
-        # the default-editor modal without opening the File menu underneath.
-        choice = live_settings.with_name('associations.json')
-        if choice.exists() or choice.is_symlink():
-            raise ValueError('Expected an unanswered first-launch choice.')
-        ui(before.pid, 'click', 'Not now')
-        wait('first-launch preference', choice.is_file)
-        if choice.is_symlink() or json.loads(choice.read_bytes()) != {'version': 1, 'answered': True}:
-            raise ValueError('Declining the default-editor offer did not persist the expected choice.')
-        ui(before.pid, 'click', 'File')
-        ui(before.pid, 'click', 'Updates')
-        ui(before.pid, 'see', 'Installed version ' + START)
+        open_updates(before.pid, live_settings.parent, START)
         dirty = None
         if case in ('no-update', 'network-error', 'cancel-check'):
             dirty = dirty_layer(create=True)
@@ -355,4 +392,11 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    if sys.argv[1:] == ['--published-menu']:
+        menu_preflight()
+    elif sys.argv[1:] == ['--candidate-menu']:
+        menu_preflight(TEMP / 'peerbrush-sparkle-bundle-fixture/payload/PeerBrush.app')
+    elif len(sys.argv) == 1:
+        main()
+    else:
+        raise SystemExit('Unexpected test selection.')

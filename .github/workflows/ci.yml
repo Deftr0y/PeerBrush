@@ -4,6 +4,11 @@ on:
     branches: [main]
     types: [opened, synchronize]
   workflow_dispatch:
+    inputs:
+      macos_menu_only:
+        description: Check first-launch input against the published Mac app without signing
+        default: false
+        type: boolean
 concurrency:
   group: release-gate-${{ github.event.pull_request.number || github.ref }}-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: false
@@ -51,7 +56,22 @@ jobs:
                       require(trailer[1], humans, commit)
           print(f'Checked approved human attribution for {len(commits)} commits.')
           PY
+  macos-menu:
+    if: github.event_name == 'workflow_dispatch' && inputs.macos_menu_only
+    needs: [branch-policy, attribution]
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: python -I scripts/select_native_python.py
+      - name: Check the published editor's first-launch choice and Updates menu
+        run: |
+          swiftc scripts/sparkle_lab_ui.swift -o "$RUNNER_TEMP/lab-ui"
+          python3 -B scripts/check_sparkle_upgrade.py --published-menu
   native:
+    if: github.event_name != 'workflow_dispatch' || !inputs.macos_menu_only
     timeout-minutes: 90
     needs: [branch-policy, attribution]
     strategy:
@@ -211,6 +231,11 @@ jobs:
           COMMIT=$(git rev-parse HEAD)
           python3 -B scripts/check_bundled_sparkle.py --archive "dist/PeerBrush-$VERSION-macOS-arm64.zip" --work "$RUNNER_TEMP/peerbrush-sparkle-bundle-fixture" --commit "$COMMIT" --version "$VERSION"
           cargo run --locked --example sparkle_preparation -- "$RUNNER_TEMP/peerbrush-sparkle-bundle-fixture/payload/PeerBrush.app" --bundled
+      - name: Verify the candidate Mac first-launch choice and Updates menu
+        if: runner.os == 'macOS'
+        run: |
+          swiftc scripts/sparkle_lab_ui.swift -o "$RUNNER_TEMP/lab-ui"
+          python3 -B scripts/check_sparkle_upgrade.py --candidate-menu
       - name: Build and test Ubuntu installation candidate in a disposable container
         if: runner.os == 'Linux'
         shell: bash

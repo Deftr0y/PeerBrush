@@ -24,6 +24,38 @@ BUSY = frozenset({
 })
 
 
+def install_previous(work, home, options):
+    old_name = 'PeerBrush-0.30.1-macOS-arm64-apple-signed-r1-dmg-signed-r1.dmg'
+    image = work / old_name
+    public_get(DOWNLOAD + 'v0.30.1/' + old_name, 66042942, destination=image)
+    if digest(image) != '3eb1155c30b46ca5a64e4b2f40d58e73bf022167865a33911ff0e9322d05c24c':
+        raise ValueError('Published Mac installer differs from the pinned signed 0.30.1 DMG.')
+    verify_native_image(image, 'KU3Q7F9Q84', notarized=True)
+    mount = work.resolve() / 'published'
+    mount.mkdir()
+    applications = home / 'Applications'
+    applications.mkdir(mode=0o700)
+    installed = applications / 'PeerBrush.app'
+    if attached_image_device(image.resolve()) is not None:
+        raise ValueError('Published DMG must be detached before the exercise.')
+    try:
+        subprocess.run(['/usr/bin/hdiutil', 'attach', image, '-mountpoint', mount,
+                        '-readonly', '-nobrowse', '-noautoopen'], check=True, timeout=90, **options)
+        if not mount.is_mount():
+            raise ValueError('Published DMG did not mount in the disposable workspace.')
+        subprocess.run(['/usr/bin/ditto', mount / 'PeerBrush.app', installed], check=True,
+                       timeout=90, **options)
+    finally:
+        detach_image(image.resolve(), lambda command: subprocess.run(command, check=True, timeout=90, **options))
+        if mount.is_mount():
+            raise ValueError('Published DMG remains mounted.')
+    verify_native(installed, 'KU3Q7F9Q84', notarized=True)
+    exe = installed / 'Contents/MacOS/peerbrush'
+    if subprocess.check_output([exe, '--version'], timeout=12, **options).strip() != b'PeerBrush 0.30.1':
+        raise ValueError('The published editor did not identify as 0.30.1.')
+    return installed
+
+
 def exercise(app, work, executable_sha256, manual_upgrade=False, signed_team=None):
     if (sys.platform != 'darwin' or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted'
             or os.environ.get('RUNNER_ARCH') != 'ARM64'):
@@ -70,34 +102,8 @@ def exercise(app, work, executable_sha256, manual_upgrade=False, signed_team=Non
     previous_profile = None
     if manual_upgrade:
         print('Prepare the published macOS 0.30.1 app for a manual upgrade', flush=True)
-        old_name = 'PeerBrush-0.30.1-macOS-arm64-apple-signed-r1-dmg-signed-r1.dmg'
-        image = work / old_name
-        public_get(DOWNLOAD + 'v0.30.1/' + old_name, 66042942, destination=image)
-        if digest(image) != '3eb1155c30b46ca5a64e4b2f40d58e73bf022167865a33911ff0e9322d05c24c':
-            raise ValueError('Published Mac installer differs from the pinned signed 0.30.1 DMG.')
-        verify_native_image(image, 'KU3Q7F9Q84', notarized=True)
-        mount = work.resolve() / 'published'
-        mount.mkdir()
-        applications = home / 'Applications'
-        applications.mkdir(mode=0o700)
-        installed = applications / 'PeerBrush.app'
-        if attached_image_device(image.resolve()) is not None:
-            raise ValueError('Published DMG must be detached before the exercise.')
-        try:
-            subprocess.run(['/usr/bin/hdiutil', 'attach', image, '-mountpoint', mount,
-                            '-readonly', '-nobrowse', '-noautoopen'], check=True, timeout=90, **options)
-            if not mount.is_mount():
-                raise ValueError('Published DMG did not mount in the disposable workspace.')
-            subprocess.run(['/usr/bin/ditto', mount / 'PeerBrush.app', installed], check=True,
-                           timeout=90, **options)
-        finally:
-            detach_image(image.resolve(), lambda command: subprocess.run(command, check=True, timeout=90, **options))
-            if mount.is_mount():
-                raise ValueError('Published DMG remains mounted.')
-        verify_native(installed, 'KU3Q7F9Q84', notarized=True)
+        installed = install_previous(work, home, options)
         exe = installed / 'Contents/MacOS/peerbrush'
-        if subprocess.check_output([exe, '--version'], timeout=12, **options).strip() != b'PeerBrush 0.30.1':
-            raise ValueError('The published editor did not identify as 0.30.1.')
         previous = subprocess.Popen([exe, '--headless'], stdout=subprocess.DEVNULL, **options)
         try:
             deadline = time.monotonic() + 45
