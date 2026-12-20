@@ -108,6 +108,47 @@ fn open(app: &mut PeerBrush, ctx: &egui::Context) {
     assert!(app.free_transform.is_some(), "{}", app.message);
 }
 #[test]
+fn mask_arrow_matches_shared_move_and_undo_at_both_depths() {
+    for depth in [8, 16] {
+        for linked in [true, false] {
+            let (mut app, ctx) = workspace::fixture(depth);
+            let id = app.selected.clone();
+            let (before, history) = {
+                let mut engine = app.shared.lock().unwrap();
+                let mut commands = vec![json!({"op":"mask.add","layer":id})];
+                if !linked {
+                    commands.push(json!({"op":"mask.link","layer":id,"linked":false}));
+                }
+                engine.edit("human", &commands, None, None, "Mask").unwrap();
+                let doc = &mut engine.resident_state_mut().unwrap().document;
+                doc.layers[0].mask.as_mut().unwrap().steps[1]
+                    .pixels.set16(8, 8, [12347, 12347, 12347, 65535]);
+                (doc.clone(), engine.history_lengths()[0])
+            };
+            let expected = crate::engine::Engine::preview_edits(
+                before.clone(),
+                &[json!({"op":"move","layer":id,"mask":true,"dx":1,"dy":0,"selection_only":false})],
+            ).unwrap();
+            assert_ne!(before.export_png().unwrap(), expected.export_png().unwrap());
+            app.mask = true;
+            app.zoom = if linked { 0.5 } else { 3.0 };
+            app.select_tool(Tool::Move);
+            frame(&mut app, &ctx, vec![]);
+            workspace::key(&mut app, &ctx, SIZE, egui::Key::ArrowRight, Default::default());
+            let mut engine = app.shared.lock().unwrap();
+            let moved = &engine.resident_state().unwrap().document;
+            assert_eq!(engine.history_lengths()[0], history + 1);
+            assert_eq!(moved.export_png().unwrap(), expected.export_png().unwrap());
+            assert_eq!(moved.layers[0].x, before.layers[0].x + if linked { 1 } else { 0 });
+            engine.undo("human").unwrap();
+            let restored = &engine.resident_state().unwrap().document;
+            assert_eq!(restored.export_png().unwrap(), before.export_png().unwrap());
+            reference_mask_eq(&restored.layers[0].mask, &before.layers[0].mask);
+        }
+    }
+}
+
+#[test]
 fn arrow_move_uses_document_pixels_and_free_transform_arrows_change_only_the_draft() {
     let (mut app, ctx) = workspace::fixture(16);
     app.recovery.open = false;

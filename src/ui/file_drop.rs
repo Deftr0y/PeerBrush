@@ -87,6 +87,9 @@ mod tests {
         let (mut app, ctx) = super::super::tests::fixture();
         app.recovery.open = false;
         let first = app.shared.clone();
+        // Both targets must retain the non-byte-aligned source samples below.
+        first.lock().unwrap().resident_state_mut().unwrap().document =
+            Document::new_depth(64, 64, 16).unwrap();
         let first_id = app.project_id.clone();
         let second = crate::workspace::new_project(&first, 64, 64, 16, None).unwrap();
         let second_id = second.lock().unwrap().project_id.clone();

@@ -10752,7 +10752,7 @@ mod tests {
         assert_eq!(engine.resident_state().expect("resident fixture").document.layers.len(), 1);
         std::fs::remove_file(path).unwrap();
     }
-    fn import_choice_fixture(app: &mut PeerBrush, ctx: &egui::Context) -> PathBuf {
+    fn two_frame_image() -> PathBuf {
         let path =
             std::env::temp_dir().join(format!("peerbrush-choice-{}.gif", uuid::Uuid::new_v4()));
         let mut bytes = Vec::new();
@@ -10764,6 +10764,10 @@ mod tests {
             .unwrap();
         drop(encoder);
         std::fs::write(&path, bytes).unwrap();
+        path
+    }
+    fn import_choice_fixture(app: &mut PeerBrush, ctx: &egui::Context) -> PathBuf {
+        let path = two_frame_image();
         app.begin_import(Some(vec![path.clone()]));
         for _ in 0..100 {
             std::thread::sleep(Duration::from_millis(10));
@@ -10784,6 +10788,48 @@ mod tests {
             }
         }
         assert!(!app.busy);
+    }
+    #[test]
+    fn concurrent_frame_choices_cancel_only_the_active_import() {
+        let (mut app, ctx) = small_fixture();
+        app.recovery.open = false;
+        let first = app.shared.clone();
+        let first_id = app.project_id.clone();
+        let second = crate::workspace::new_project(&first, 32, 32, 16, None).unwrap();
+        let second_id = second.lock().unwrap().project_id.clone();
+        crate::workspace::select(&first, &first_id).unwrap();
+        frame(&mut app, &ctx, vec![], Default::default());
+        let path = two_frame_image();
+        for id in [&first_id, &second_id] {
+            app.begin_project_import(id.clone(), Some(vec![path.clone()]));
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !app.jobs.is_empty() {
+            assert!(std::time::Instant::now() < deadline, "{}", app.message);
+            std::thread::sleep(Duration::from_millis(5));
+            frame(&mut app, &ctx, vec![], Default::default());
+        }
+        assert_eq!(app.pending_import.len(), 2);
+        app.pending_import.get_mut(&second_id).unwrap().files[0].index = 1;
+        key(&mut app, &ctx, egui::Key::Escape);
+        assert!(!app.pending_import.contains_key(&first_id));
+        assert_eq!(app.pending_import[&second_id].files[0].index, 1);
+        crate::workspace::select(&first, &second_id).unwrap();
+        frame(&mut app, &ctx, vec![], Default::default());
+        assert_eq!(app.project_id, second_id);
+        app.commit_import();
+        wait_import(&mut app, &ctx);
+        std::fs::remove_file(path).unwrap();
+        let mut imported = second.lock().unwrap();
+        let state = imported.resident_state().unwrap();
+        assert_eq!(state.document.layers[0].pixels.get16(0, 0), [0, 65535, 0, 65535]);
+        assert_eq!(state.undo.len(), 1);
+        imported.undo("human").unwrap();
+        assert_eq!(imported.resident_state().unwrap().document.layers.len(), 1);
+        drop(imported);
+        let cancelled = first.lock().unwrap();
+        assert!(cancelled.resident_state().unwrap().undo.is_empty());
+        assert_eq!(cancelled.resident_state().unwrap().document.layers.len(), 1);
     }
     #[test]
     fn import_choice_cancel_and_captured_frame_preserve_history_and_original_words() {
@@ -17626,6 +17672,7 @@ mod tests {
     #[test]
     fn inline_rename_double_click_uses_text_focus_and_commits_one_edit() {
         let (mut app, ctx) = small_fixture();
+        app.select_tool(Tool::Move);
         for _ in 0..3 {
             frame(&mut app, &ctx, vec![], Default::default());
         }
@@ -17643,6 +17690,9 @@ mod tests {
         let text_id = egui::Id::new(("layer rename", &edit.document, &edit.layer));
         assert_eq!(ctx.memory(|m| m.focused()), Some(text_id));
         assert!(egui::TextEdit::load_state(&ctx, text_id).is_some());
+        key(&mut app, &ctx, egui::Key::ArrowRight);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(text_id));
+        assert_eq!(app.shared.lock().unwrap().resident_state().unwrap().document.layers[0].x, 0);
         let tool = app.tool;
         let colors = (app.color, app.background);
         for key in [egui::Key::W, egui::Key::E, egui::Key::R, egui::Key::X] {
