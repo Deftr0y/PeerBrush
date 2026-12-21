@@ -106,7 +106,6 @@ impl Default for State {
 impl State {
     pub(super) fn begin_in_owner(&self, updater: &AnyObject) -> Result<(), String> {
         self.session.borrow_mut().begin()?;
-        self.started.set(Some(Instant::now()));
         self.checking(updater);
         self.native_starting()
     }
@@ -572,7 +571,11 @@ impl State {
         self.repaint();
     }
     pub fn native_starting(&self) -> Result<(), String> {
-        self.session.borrow_mut().native_starting()
+        self.session.borrow_mut().native_starting()?;
+        // Local checkpoint and signature verification can consume most of the
+        // first window. Only the one accepted handoff starts a fresh window.
+        self.started.set(Some(Instant::now()));
+        Ok(())
     }
     pub fn native_start_failed(&self) {
         self.session.borrow_mut().native_start_failed();
@@ -657,12 +660,39 @@ impl State {
         self.repaint();
     }
     pub fn timed_out(&self) -> bool {
+        self.timed_out_at(Instant::now())
+    }
+    fn timed_out_at(&self, now: Instant) -> bool {
         matches!(self.view().phase, Phase::Verifying | Phase::Checking)
             && self
                 .started
                 .get()
-                .is_some_and(|start| start.elapsed().as_secs() >= 30)
+                .is_some_and(|start| now.duration_since(start).as_secs() >= 30)
     }
+}
+
+#[test]
+fn native_check_has_its_own_bounded_deadline() {
+    use std::time::Duration;
+
+    let checks = State::default();
+    checks.begin(&eframe::egui::Context::default()).unwrap();
+    let first = Instant::now() - Duration::from_secs(25);
+    checks.started.set(Some(first));
+    let deadline = Duration::from_secs(30);
+    assert!(checks.timed_out_at(first + deadline));
+
+    checks.session.borrow_mut().checking();
+    checks.native_starting().unwrap();
+    let native = checks.started.get().unwrap();
+    assert!(!checks.timed_out_at(first + deadline));
+    assert!(!checks.timed_out_at(native + Duration::from_secs(29)));
+    assert!(checks.timed_out_at(native + deadline));
+    assert!(checks.native_starting().is_err());
+    assert_eq!(checks.started.get(), Some(native));
+    checks.cancel();
+    assert!(checks.view().cancelled && checks.view().native_cycle);
+    assert!(!checks.timed_out_at(native + deadline));
 }
 
 pub(super) fn no_update(error: &NSError) -> bool {

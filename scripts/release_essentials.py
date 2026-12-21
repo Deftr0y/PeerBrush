@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 CASES = (
     ('core', 'failed_batch_is_atomic'),
@@ -17,6 +18,9 @@ CASES = (
     ('production_export', 'lossless_webp_retains_rendered_alpha_icc_and_declares_derived_eight_bit_output'),
     ('lib', 'jpeg_xl::stream_parent::tests::actual_profile_staging_owned_mode1_worker_replay_and_isolated_decode_keep_native_samples'),
 )
+
+if sys.platform == 'darwin':
+    CASES += (('lib', 'sparkle::macos::driver::native_check_has_its_own_bounded_deadline'),)
 
 # Focused candidate checks use the same exact-name and pass-count guards.
 RECHECKS_05 = (
