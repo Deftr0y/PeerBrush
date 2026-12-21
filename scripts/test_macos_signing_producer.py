@@ -130,6 +130,17 @@ class AppleSigningProducer(unittest.TestCase):
         self.assertEqual(attempt.call_args_list, [mock.call(123, 'click', 'Download app update')] * 2)
         downloading.wait.assert_called_once_with(2)
 
+    def test_dialog_diagnostics_report_only_fixed_stages_and_stop_on_exit(self):
+        import check_sparkle_upgrade as lab
+        child = mock.Mock()
+        child.poll.side_effect = [None, None, 1]
+        results = [mock.Mock(returncode=11), mock.Mock(returncode=12)]
+        with mock.patch.object(lab.subprocess, 'run', side_effect=results), \
+                mock.patch.object(lab.time, 'sleep'), mock.patch('builtins.print') as output:
+            with self.assertRaisesRegex(RuntimeError, 'dialog process exited'):
+                lab.ui(123, 'recovery', 'Cancel', child)
+        output.assert_called_once_with('UI stages observed:', ['app not frontmost', 'window obscured'], flush=True)
+
     def test_private_upgrade_diagnostics_only_print_fixed_markers(self):
         import check_sparkle_upgrade as lab
         import prepare_sparkle_baseline as baseline

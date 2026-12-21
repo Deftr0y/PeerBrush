@@ -1,4 +1,8 @@
 //! Load a pinned external Sparkle framework without starting any update operation.
+#[cfg(target_os = "macos")]
+#[path = "../src/sparkle/macos/recovery_dialog.rs"]
+mod recovery_dialog;
+
 #[cfg(not(target_os = "macos"))]
 fn main() {
     println!("Sparkle native preparation requires macOS 12+");
@@ -12,6 +16,15 @@ fn main() {
             .nth(1)
             .expect("external verified framework path"),
     );
+    if path == std::path::Path::new("--recovery-dialog") {
+        assert_eq!(
+            std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+            Ok("github-hosted")
+        );
+        let accepted = recovery_dialog::confirm("0.29.99", false).unwrap();
+        println!("{}", if accepted { "open" } else { "cancel" });
+        return;
+    }
     if path == std::path::Path::new("--health-editor") {
         macos::exercise_health_editor().expect("isolated editor must render and close cleanly");
         println!("Isolated replacement editor rendered a native framebuffer and exited cleanly.");

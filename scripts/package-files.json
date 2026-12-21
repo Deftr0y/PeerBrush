@@ -848,6 +848,7 @@
     "src/sparkle/macos/health.rs",
     "src/sparkle/macos/installed.rs",
     "src/sparkle/macos/process_identity.rs",
+    "src/sparkle/macos/recovery_dialog.rs",
     "src/svg.rs",
     "src/svg/prepared.rs",
     "src/svg/row_budget.rs",
