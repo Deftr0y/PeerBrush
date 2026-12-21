@@ -10,9 +10,14 @@ pub(crate) fn confirm(version: &str, quitting: bool) -> Result<bool, String> {
     objc2::rc::autoreleasepool(|_| {
         let app = NSApplication::sharedApplication(mtm);
         let policy = app.activationPolicy();
-        let launching = policy == NSApplicationActivationPolicy::Prohibited;
-        if launching && !app.setActivationPolicy(NSApplicationActivationPolicy::Accessory) {
+        let temporary_policy = policy == NSApplicationActivationPolicy::Prohibited;
+        if temporary_policy && !app.setActivationPolicy(NSApplicationActivationPolicy::Regular) {
             return Err("Could not show the recovery choice".into());
+        }
+        // Startup recovery precedes the editor event loop. A modal session
+        // does not perform NSApplication.run's normal launch initialization.
+        if !app.isRunning() {
+            app.finishLaunching();
         }
         let alert = NSAlert::new(mtm);
         alert.setMessageText(&NSString::from_str("PeerBrush update recovery"));
@@ -27,7 +32,7 @@ pub(crate) fn confirm(version: &str, quitting: bool) -> Result<bool, String> {
         let _ = alert.addButtonWithTitle(&NSString::from_str(action));
         let _ = alert.addButtonWithTitle(&NSString::from_str("Cancel"));
         let accepted = alert.runModal() == NSAlertFirstButtonReturn;
-        if launching {
+        if temporary_policy {
             app.setActivationPolicy(policy);
         }
         Ok(accepted)

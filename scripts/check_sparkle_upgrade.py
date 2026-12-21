@@ -32,15 +32,37 @@ def wait(label, predicate, seconds=90):
     raise RuntimeError('Timed out waiting for ' + label)
 
 
-def observe_ui(pid, action, text):
+# Return only fixed stages. Never log window contents or subprocess output.
+UI_STAGES = {
+    2: 'window inspection failed', 4: 'no registered app', 5: 'unexpected app identifier',
+    6: 'activation pending', 7: 'no app window', 8: 'window capture unavailable',
+    9: 'label not recognized', 10: 'label location unavailable', 11: 'window obscured',
+    12: 'app not frontmost', 13: 'event unavailable',
+}
+
+
+def observe_ui(pid, action, text, stages=None):
     result = subprocess.run([TEMP / 'lab-ui', str(pid), action, text], timeout=15, stderr=subprocess.DEVNULL)
     if result.returncode == 3:
         raise RuntimeError('The hosted Mac does not permit UI event delivery.')
+    if stages is not None and result.returncode in UI_STAGES:
+        stages.add(UI_STAGES[result.returncode])
     return result.returncode == 0
 
 
-def ui(pid, action, text):
-    wait('visible editor: ' + action + ' ' + text, lambda: observe_ui(pid, action, text))
+def ui(pid, action, text, child=None):
+    stages = set()
+
+    def attempt():
+        if child is not None and child.poll() is not None:
+            raise RuntimeError('The dialog process exited before the choice.')
+        return observe_ui(pid, action, text, stages)
+
+    try:
+        wait('visible editor: ' + action + ' ' + text, attempt)
+    except Exception:
+        print('UI stages observed:', sorted(stages), flush=True)
+        raise
 
 
 def request_download(pid, downloading):
@@ -202,7 +224,7 @@ def check_recovery_dialog(work, options):
     for label, expected in [('Cancel', b'cancel'), ('Open recovery workspace', b'open')]:
         process = subprocess.Popen([executable, '--recovery-dialog'], stdout=subprocess.PIPE, **isolated)
         try:
-            ui(process.pid, 'click', label)
+            ui(process.pid, 'click', label, process)
             out, _ = process.communicate(timeout=15)
             if process.returncode or out.strip() != expected:
                 raise ValueError('The recovery dialog returned the wrong choice.')
@@ -213,24 +235,26 @@ def check_recovery_dialog(work, options):
     print('The native recovery confirmation returned both Cancel and Open correctly.')
 
 
-def menu_preflight(app=None):
+def menu_preflight(app=None, *, dialog_only=False):
     """Exercise the native prompts and Updates menu. No upgrade evidence."""
     if (sys.platform != 'darwin' or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted'
             or os.environ.get('RUNNER_ARCH') != 'ARM64' or os.environ.get('GITHUB_JOB') not in ('macos-menu', 'native')):
         raise ValueError('Requires an isolated, credential-free hosted Mac.')
-    work = TEMP / 'peerbrush-menu'
+    if dialog_only and os.environ['GITHUB_JOB'] != 'native':
+        raise ValueError('Requires the candidate test job.')
+    work = TEMP / ('peerbrush-dialog' if dialog_only else 'peerbrush-menu')
     home, tmp = work / 'home', work / 'tmp'
     for directory in (work, home, tmp):
         directory.mkdir(mode=0o700)
     options = dict(env=dict(HOME=str(home), TMPDIR=str(tmp), PATH='/usr/bin:/bin', LANG='en_US.UTF-8'),
                    cwd=work, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if dialog_only:
+        return check_recovery_dialog(work, options)
     version = FINAL
     if app is None:
         from check_macos_editor_relaunch import install_previous
         app = install_previous(work, home, options)
         version = '0.30.1'
-    else:
-        check_recovery_dialog(work, options)
     exe = app / 'Contents/MacOS/peerbrush'
     process = subprocess.Popen([exe], stdout=subprocess.DEVNULL, **options)
     try:
@@ -424,7 +448,7 @@ def run_case(case, server, starting, final):
                         raise ValueError('Interrupted install lost the exact last-working editor.')
                     print('Requesting recovery for', case, flush=True)
                     prompt = launch(preserved if case == 'interrupted-install' else exe)
-                    ui(prompt.pid, 'click', 'Open recovery workspace')
+                    ui(prompt.pid, 'click', 'Open recovery workspace', prompt)
                     state = config / 'update-recovery' / intent.parent.name
                     recovered_pid = wait('verified recovery workspace', lambda:
                                          pid_at(state / 'connection.json') if (state / 'connection.json').is_file() and pixels(state) else None)
@@ -494,6 +518,8 @@ def main():
 if __name__ == '__main__':
     if sys.argv[1:] == ['--published-menu']:
         menu_preflight()
+    elif sys.argv[1:] == ['--candidate-dialog']:
+        menu_preflight(dialog_only=True)
     elif sys.argv[1:] == ['--candidate-menu']:
         menu_preflight(TEMP / 'peerbrush-sparkle-bundle-fixture/payload/PeerBrush.app')
     elif len(sys.argv) == 1:
