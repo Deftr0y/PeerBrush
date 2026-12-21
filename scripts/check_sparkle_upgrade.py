@@ -2,6 +2,7 @@
 import http.server
 import json
 import os
+import plistlib
 from pathlib import Path
 import shutil
 import signal
@@ -67,7 +68,8 @@ LAB_STAGES = {('PB-LAB ' + name).encode(): name for name in (
     'comparing contents', 'starting updater', 'authenticating editor',
     'receiving settings lock', 'authenticating copy', 'loading native controller',
     'constructing native controller', 'preparing native event loop', 'starting native check',
-    'requesting native feed', 'reviewing download',
+    'requesting native feed', 'reviewing download', 'reviewing recovery',
+    'checking preserved app', 'confirming recovery', 'opening separate settings',
 )}
 
 
@@ -76,6 +78,7 @@ def diagnose(process, server, checkpoints, trace):
     print('Editor running:', process.poll() is None, 'feed requests:', server.feed_count,
           'enclosure requested:', server.downloading.is_set(), flush=True)
     for name in ('PeerBrush.app', 'profile', 'capture.json', 'current-profile.json',
+                 'native-parent-exited.json', 'native-owner-exited.json', 'native-installed-not-relaunched.json',
                  'native-start-intent.json', 'native-not-started.json', 'native-aborted.json',
                  'native-cycle-ended.json', 'final-profile.json', 'sealed-parent-exit.json'):
         if any(checkpoints.glob('*/' + name)):
@@ -84,7 +87,8 @@ def diagnose(process, server, checkpoints, trace):
         if line in LAB_STAGES:
             print('Private baseline reached', LAB_STAGES[line], flush=True)
     if process.poll() is None:
-        for label in ('Prepare app download', 'Verifying this app', 'Checking signed release',
+        for label in ('PeerBrush update recovery', 'Open recovery workspace', 'Prepare app download',
+                      'Verifying this app', 'Checking signed release',
                       'Download app update', 'Cancel download', 'App update checking could not complete',
                       'No compatible signed app update', 'App update check cancelled',
                       'Open last-working app', 'The update is ready'):
@@ -184,8 +188,33 @@ def open_updates(pid, preferences, version):
     ui(pid, 'see', 'Installed version ' + version)
 
 
+def check_recovery_dialog(work, options):
+    # Exercise the actual AppKit confirmation with no checkpoint or update.
+    # This isolated example can only return the button choice.
+    contents = work / 'RecoveryDialogTest.app/Contents'
+    executable = contents / 'MacOS/RecoveryDialogTest'
+    executable.parent.mkdir(parents=True)
+    shutil.copy2(Path('target/debug/examples/sparkle_preparation'), executable)
+    (contents / 'Info.plist').write_bytes(plistlib.dumps(dict(
+        CFBundleIdentifier='com.peerbrush.RecoveryDialogTest',
+        CFBundleExecutable=executable.name, CFBundlePackageType='APPL')))
+    isolated = {**options, 'env': {**options['env'], 'RUNNER_ENVIRONMENT': os.environ['RUNNER_ENVIRONMENT']}}
+    for label, expected in [('Cancel', b'cancel'), ('Open recovery workspace', b'open')]:
+        process = subprocess.Popen([executable, '--recovery-dialog'], stdout=subprocess.PIPE, **isolated)
+        try:
+            ui(process.pid, 'click', label)
+            out, _ = process.communicate(timeout=15)
+            if process.returncode or out.strip() != expected:
+                raise ValueError('The recovery dialog returned the wrong choice.')
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=10)
+    print('The native recovery confirmation returned both Cancel and Open correctly.')
+
+
 def menu_preflight(app=None):
-    """Exercise only the first-launch and menu input path. No upgrade evidence."""
+    """Exercise the native prompts and Updates menu. No upgrade evidence."""
     if (sys.platform != 'darwin' or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted'
             or os.environ.get('RUNNER_ARCH') != 'ARM64' or os.environ.get('GITHUB_JOB') not in ('macos-menu', 'native')):
         raise ValueError('Requires an isolated, credential-free hosted Mac.')
@@ -200,6 +229,8 @@ def menu_preflight(app=None):
         from check_macos_editor_relaunch import install_previous
         app = install_previous(work, home, options)
         version = '0.30.1'
+    else:
+        check_recovery_dialog(work, options)
     exe = app / 'Contents/MacOS/peerbrush'
     process = subprocess.Popen([exe], stdout=subprocess.DEVNULL, **options)
     try:
@@ -391,6 +422,7 @@ def run_case(case, server, starting, final):
                     preserved = intent.parent / 'PeerBrush.app/Contents/MacOS/peerbrush'
                     if digest(preserved) != source_hash:
                         raise ValueError('Interrupted install lost the exact last-working editor.')
+                    print('Requesting recovery for', case, flush=True)
                     prompt = launch(preserved if case == 'interrupted-install' else exe)
                     ui(prompt.pid, 'click', 'Open recovery workspace')
                     state = config / 'update-recovery' / intent.parent.name
@@ -412,7 +444,9 @@ def run_case(case, server, starting, final):
         print('Verified installed scenario: ' + case, flush=True)
     except Exception:
         try:
-            diagnose(before, server, checkpoints, trace)
+            diagnose(processes[-1], server, checkpoints, trace)
+            if exe.is_file():
+                print('Installed identity unchanged:', digest(exe) == source_hash, flush=True)
         except Exception:
             print('Could not finish the isolated upgrade diagnostics.', flush=True)
         raise

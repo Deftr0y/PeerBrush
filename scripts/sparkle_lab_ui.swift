@@ -5,8 +5,11 @@ import Vision
 func run() throws -> Bool {
     let args = CommandLine.arguments
     guard args.count == 4, let pid = Int32(args[1]),
-          let app = NSRunningApplication(processIdentifier: pid),
-          app.bundleIdentifier == "com.peerbrush.PeerBrush" else { return false }
+          let app = NSRunningApplication(processIdentifier: pid) else { return false }
+    let fixture = app.bundleIdentifier == "com.peerbrush.RecoveryDialogTest"
+        && ProcessInfo.processInfo.environment["GITHUB_JOB"] == "native"
+        && args[2] == "click" && ["Cancel", "Open recovery workspace"].contains(args[3])
+    guard fixture || app.bundleIdentifier == "com.peerbrush.PeerBrush" else { return false }
     if args[2] == "quit" { return app.terminate() }
     guard ["click", "see"].contains(args[2]) else { return false }
     if args[2] == "click" {
@@ -45,8 +48,10 @@ func run() throws -> Bool {
                   let front = windows.first(where: { row in
                       guard let rect = row[kCGWindowBounds as String] as? NSDictionary,
                             let frame = CGRect(dictionaryRepresentation: rect as CFDictionary),
-                            row[kCGWindowLayer as String] as? Int == 0 else { return false }
-                      return frame.contains(point)
+                            let level = row[kCGWindowLayer as String] as? Int else { return false }
+                      // Alerts can sit above the normal window level. Include any
+                      // intervening window when deciding whether the click is safe.
+                      return level >= 0 && frame.contains(point)
                   }), front[kCGWindowNumber as String] as? Int == id else { return false }
             for kind in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
                 guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }

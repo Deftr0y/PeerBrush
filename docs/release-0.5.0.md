@@ -6,7 +6,7 @@ Unreleased. These notes describe source changes on `version/0.5`. Candidate veri
 
 Version 0.5 follows the 0.30 line. On macOS, the 0.30.1 updater cannot recognize the new numbering. Once 0.5.0 is published, download the signed DMG from [official downloads](https://peerbrush.com/downloads.html) and replace PeerBrush in Applications. Keep a backup of important projects before upgrading.
 
-On macOS, the native update check gets its own 30-second window after local verification. Preparing the recovery copy and checking signatures could previously leave too little time to request the update.
+On macOS, the native update check gets its own 30-second window after local verification. Preparing the recovery copy and checking signatures could previously leave too little time to request the update. If an update is interrupted, PeerBrush shows the recovery choice in its own dialog. Opening the last working version keeps recovery settings separate.
 
 ## Saving, recovery and projects
 

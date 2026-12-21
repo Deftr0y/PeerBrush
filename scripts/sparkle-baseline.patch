@@ -163,7 +163,30 @@
          Ok(verified)
 --- a/src/sparkle/macos/checkpoint.rs
 +++ b/src/sparkle/macos/checkpoint.rs
-@@ -2064,5 +2064,7 @@
+@@ -430,4 +430,5 @@
+         return Ok(None);
+     };
++    eprintln!("PB-LAB reviewing recovery");
+     let Some(path) = recovery_attempt(locations)? else {
+         return Ok(None);
+@@ -449,8 +450,10 @@
+     final_intent(&path, &initial, intent.owner_pid)?;
+     let cancel = Arc::new(AtomicBool::new(false));
++    eprintln!("PB-LAB checking preserved app");
+     let copy = check_copy(&app, &manifest.app, &cancel)?;
+     let verified =
+         installed::verify_preserved(app.clone(), configuration, &manifest.build_record, cancel)?;
+     let version = &verified.release.as_ref().ok_or(HOLD)?.version;
++    eprintln!("PB-LAB confirming recovery");
+     if !super::recovery_dialog::confirm(version, quitting)? {
+         return Ok(Some(false));
+@@ -459,4 +462,5 @@
+         return Err(HOLD.into());
+     }
++    eprintln!("PB-LAB opening separate settings");
+     let workspace = recovery_workspace(locations, &path, &initial, intent.owner_pid)?;
+     final_intent(&path, &initial, intent.owner_pid)?;
+@@ -2055,5 +2059,7 @@
      profile.validate()?;
      startup_guard(&profile.locations)?;
 +    eprintln!("PB-LAB verifying app");
@@ -171,31 +194,31 @@
 +    eprintln!("PB-LAB checking storage");
      private(&profile.locations.data, true)?;
      let root = checkpoints(&profile.locations);
-@@ -2079,4 +2081,5 @@
+@@ -2070,4 +2076,5 @@
          .map_err(|_| HOLD)?;
      crate::server::sync_parent(&path)?;
 +    eprintln!("PB-LAB copying app");
      let mut app_snapshot = Snapshot::default();
      app_snapshot.copy(
-@@ -2089,4 +2092,5 @@
+@@ -2080,4 +2087,5 @@
      )?;
      let destination = path.join("profile");
 +    eprintln!("PB-LAB copying settings");
      let profile_snapshot = copy_profile(&profile, &destination, &cancel)?;
      profile.validate()?;
-@@ -2096,4 +2100,5 @@
+@@ -2087,4 +2095,5 @@
      // Revalidate the complete copied signed app using native publisher/resource,
      // runtime, identifier, entitlements and exact pinned framework policy.
 +    eprintln!("PB-LAB verifying copy");
      installed::verify(
          path.join("PeerBrush.app"),
-@@ -2102,4 +2107,5 @@
+@@ -2093,4 +2102,5 @@
      )?
      .recheck()?;
 +    eprintln!("PB-LAB comparing contents");
      let mut copy = check_copy(&path.join("PeerBrush.app"), &app_snapshot.entries, &cancel)?;
      copy.stamps
-@@ -2139,4 +2145,5 @@
+@@ -2130,4 +2140,5 @@
      // The child authenticates it through inherited IPC, never an argv path.
      write_new(&path.join("capture.json"), &manifest)?;
 +    eprintln!("PB-LAB starting updater");

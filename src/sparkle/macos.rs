@@ -4,6 +4,7 @@ pub(crate) mod checkpoint;
 pub use checkpoint::{offer_recovery, preserved_app};
 mod coordinator;
 mod process_identity;
+mod recovery_dialog;
 #[doc(hidden)]
 pub use coordinator::main_entry as coordinator_main_entry;
 /// Run only the renderer component in a disposable candidate HOME. No capture,

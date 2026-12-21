@@ -452,16 +452,7 @@ pub(super) fn choose_recovery(
     let verified =
         installed::verify_preserved(app.clone(), configuration, &manifest.build_record, cancel)?;
     let version = &verified.release.as_ref().ok_or(HOLD)?.version;
-    const OPEN: &str = "Open recovery workspace";
-    let action = if quitting {
-        "Open recovery and quit this editor"
-    } else {
-        OPEN
-    };
-    let choice = rfd::MessageDialog::new().set_title("PeerBrush update recovery")
-        .set_description(format!("PeerBrush could not confirm that the update finished. Open the last-working version ({version}) with separate settings? The original settings stay protected."))
-        .set_buttons(rfd::MessageButtons::OkCancelCustom(action.into(), "Cancel".into())).show();
-    if choice != rfd::MessageDialogResult::Custom(action.into()) {
+    if !super::recovery_dialog::confirm(version, quitting)? {
         return Ok(Some(false));
     }
     if recovery_attempt(locations)?.as_deref() != Some(&path) {
