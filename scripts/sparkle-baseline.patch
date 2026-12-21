@@ -50,15 +50,73 @@
          let sign = |xml: &str| {
 --- a/src/sparkle/macos.rs
 +++ b/src/sparkle/macos.rs
-@@ -464,7 +464,7 @@
- 
+@@ -395,4 +395,5 @@
+         #[unsafe(method(updater:mayPerformUpdateCheck:error:))]
+         fn may_check(&self, updater: &AnyObject, kind: isize, error: *mut *mut NSError) -> Bool {
++            eprintln!("PB-LAB delegate check");
+             if self.ivars().checks.may_check(updater, kind) { return Bool::YES; }
+             if !error.is_null() {
+@@ -406,4 +407,5 @@
+         #[unsafe(method(updater:shouldProceedWithUpdate:updateCheck:error:))]
+         fn may_proceed(&self, updater: &AnyObject, item: &AnyObject, kind: isize, error: *mut *mut NSError) -> Bool {
++            eprintln!("PB-LAB delegate selection");
+             if self.ivars().checks.may_proceed(updater, item, kind) { return Bool::YES; }
+             if !error.is_null() {
+@@ -428,4 +430,5 @@
+         #[unsafe(method(updater:didAbortWithError:))]
+         fn aborted(&self, updater: &AnyObject, error: &NSError) {
++            eprintln!("PB-LAB native abort");
+             let checks=&self.ivars().checks;
+             if checks.has_owner() && !checks.owns(updater) { return; }
+@@ -452,4 +455,5 @@
+         #[unsafe(method(updater:willDownloadUpdate:withRequest:))]
+         fn will_download(&self, updater: &AnyObject, item: &AnyObject, _request: &AnyObject) {
++            eprintln!("PB-LAB native download");
+             self.ivars().checks.will_download(updater, item);
+         }
+@@ -465,5 +469,5 @@
          #[unsafe(method_id(feedURLStringForUpdater:))]
          fn feed_url(&self, updater: &AnyObject) -> Option<Retained<NSString>> {
 -            self.ivars().checks.owns(updater).then(|| NSString::from_str(crate::sparkle::PROPOSED_FEED_URL))
 +            self.ivars().checks.owns(updater).then(|| NSString::from_str("http://localhost:38573/stable/appcast.xml"))
          }
  
-         #[unsafe(method(updaterShouldRelaunchApplication:))]
+@@ -1547,4 +1551,5 @@
+         workspace: &crate::workspace::Registry,
+     ) -> Result<(), String> {
++        eprintln!("PB-LAB prepare requested");
+         if self.discovery.is_some()
+             || self.checks.view().phase != crate::sparkle::check::Phase::Found
+@@ -1577,4 +1582,5 @@
+             return Err("App update checking requires the running installed bundle".into());
+         }
++        eprintln!("PB-LAB workspace review");
+         crate::workspace::lifecycle::update_readiness(workspace)?;
+         let profile = self
+@@ -1591,4 +1597,5 @@
+             .name("peerbrush-app-update-verification".into())
+             .spawn(move || {
++                eprintln!("PB-LAB preserving installation");
+                 let result = checkpoint::prepare(app, configuration, profile, worker_cancel);
+                 let _ = sender.send(result);
+@@ -1677,4 +1684,5 @@
+         }
+         if self.checks.timed_out() && !self.checks.view().cancelled {
++            eprintln!("PB-LAB check timed out");
+             self.defer();
+         }
+@@ -1696,4 +1704,5 @@
+                             self.checkpoint = Some(prepared);
+                             let prepared = self.checkpoint.as_mut().unwrap();
++                            eprintln!("PB-LAB publishing checkpoint");
+                             prepared.publish(workspace)?;
+                             // Capture-only publication cannot authorize loading a
+@@ -1705,4 +1714,5 @@
+                             self.checks.session.borrow_mut().checking();
+                             self.checks.native_starting()?;
++                            eprintln!("PB-LAB contacting updater");
+                             match prepared.check_in_owner(ctx) {
+                                 Ok(owner) => self.remote = Some(owner),
 --- a/scripts/package.py
 +++ b/scripts/package.py
 @@ -104,7 +104,7 @@
@@ -70,3 +128,139 @@
      if parsed[2]:
          info['PeerBrushDevelopmentVersion'] = version
      return info
+--- a/src/sparkle/macos/installed.rs
++++ b/src/sparkle/macos/installed.rs
+@@ -603,5 +603,7 @@
+             snapshots,
+         };
++        eprintln!("PB-LAB framework inventory");
+         super::verify_inventory(&framework, &notice, true)?;
++        eprintln!("PB-LAB installed configuration");
+         let info = plist(&bounded(&app.join("Contents/Info.plist"), 256 * 1024)?)?;
+         for (key, value) in [
+@@ -634,8 +636,10 @@
+         // running app. codesign's numeric subject performs dynamic validation.
+         let requirement=format!("=identifier \"com.peerbrush.PeerBrush\" and anchor apple generic and certificate leaf[subject.OU] = \"{}\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists",configuration.publisher_team_id);
++        eprintln!("PB-LAB live signature");
+         scratch.command(
+             &["--verify", "--strict", "--test-requirement", &requirement],
+             Path::new(&std::process::id().to_string()),
+         )?;
++        eprintln!("PB-LAB app signature");
+         verified.cdhash = native_object(
+             &mut scratch,
+@@ -645,4 +649,5 @@
+             &configuration.publisher_team_id,
+         )?;
++        eprintln!("PB-LAB framework signatures");
+         for (name, code) in OBJECTS {
+             let policy = &configuration.objects[name];
+@@ -679,4 +684,5 @@
+             return Err("App update verification cancelled".into());
+         }
++        eprintln!("PB-LAB metadata recheck");
+         verified.recheck()?;
+         Ok(verified)
+--- a/src/sparkle/macos/checkpoint.rs
++++ b/src/sparkle/macos/checkpoint.rs
+@@ -2064,5 +2064,7 @@
+     profile.validate()?;
+     startup_guard(&profile.locations)?;
++    eprintln!("PB-LAB verifying app");
+     let verified = installed::verify(app.clone(), configuration.clone(), cancel.clone())?;
++    eprintln!("PB-LAB checking storage");
+     private(&profile.locations.data, true)?;
+     let root = checkpoints(&profile.locations);
+@@ -2079,4 +2081,5 @@
+         .map_err(|_| HOLD)?;
+     crate::server::sync_parent(&path)?;
++    eprintln!("PB-LAB copying app");
+     let mut app_snapshot = Snapshot::default();
+     app_snapshot.copy(
+@@ -2089,4 +2092,5 @@
+     )?;
+     let destination = path.join("profile");
++    eprintln!("PB-LAB copying settings");
+     let profile_snapshot = copy_profile(&profile, &destination, &cancel)?;
+     profile.validate()?;
+@@ -2096,4 +2100,5 @@
+     // Revalidate the complete copied signed app using native publisher/resource,
+     // runtime, identifier, entitlements and exact pinned framework policy.
++    eprintln!("PB-LAB verifying copy");
+     installed::verify(
+         path.join("PeerBrush.app"),
+@@ -2102,4 +2107,5 @@
+     )?
+     .recheck()?;
++    eprintln!("PB-LAB comparing contents");
+     let mut copy = check_copy(&path.join("PeerBrush.app"), &app_snapshot.entries, &cancel)?;
+     copy.stamps
+@@ -2139,4 +2145,5 @@
+     // The child authenticates it through inherited IPC, never an argv path.
+     write_new(&path.join("capture.json"), &manifest)?;
++    eprintln!("PB-LAB starting updater");
+     let owner = super::coordinator::launch(
+         &path.join("PeerBrush.app"),
+--- a/src/sparkle/macos/coordinator.rs
++++ b/src/sparkle/macos/coordinator.rs
+@@ -962,5 +962,5 @@
+         .stdin(Stdio::from(child_fd))
+         .stdout(Stdio::null())
+-        .stderr(Stdio::null());
++        .stderr(Stdio::inherit());
+     let mut owner = spawn_owned(socket, Reaper::new, || {
+         command.spawn().map_err(|_| FAILED.into())
+@@ -1114,4 +1114,5 @@
+         // the SPUUpdater class must come from the verified copied framework.
+         let checks = std::rc::Rc::new(driver::State::default());
++        eprintln!("PB-LAB constructing native controller");
+         let updater = super::construct_with_bundles(
+             &bundles.framework(),
+@@ -1133,4 +1134,5 @@
+         }
+         process_identity::authenticate(&channel, parent, &configuration.publisher_team_id)?;
++        eprintln!("PB-LAB preparing native event loop");
+         let application: Retained<AnyObject> =
+             unsafe { msg_send![class!(NSApplication), sharedApplication] };
+@@ -1203,4 +1205,5 @@
+             return Err(FAILED.into());
+         }
++        eprintln!("PB-LAB starting native check");
+         self.checks.begin_in_owner(&self._updater.controller)?;
+         // This durable barrier belongs to this copied PID, never the parent.
+@@ -1226,4 +1229,5 @@
+             return Err(FAILED.into());
+         }
++        eprintln!("PB-LAB requesting native feed");
+         self.sdk_started = true;
+         unsafe {
+@@ -1242,4 +1246,5 @@
+             &self.configuration.publisher_team_id,
+         )?;
++        eprintln!("PB-LAB reviewing download");
+         let parent_executable = process_identity::executable(self.parent)?;
+         let fresh = self.armed.as_ref().ok_or(FAILED)?.recheck(
+@@ -1674,4 +1679,5 @@
+     let deadline = Instant::now() + DEADLINE;
+     let parent = u32::try_from(unsafe { libc::getppid() }).map_err(|_| FAILED)?;
++    eprintln!("PB-LAB authenticating editor");
+     let request = accept(&mut socket, parent, deadline, &cancel, |socket, parent| {
+         process_identity::authenticate(socket, parent, &configuration.publisher_team_id)
+@@ -1691,4 +1697,5 @@
+         &cancel,
+     )?;
++    eprintln!("PB-LAB receiving settings lock");
+     let lock = receive_descriptor(&socket, deadline, &cancel, PROFILE_LOCK_FD)?;
+     let sealed_fd: OwnedFd = receive_descriptor(&socket, deadline, &cancel, SEALED_EXIT_FD)?.into();
+@@ -1718,4 +1725,5 @@
+         .map_err(|_| FAILED)?;
+     let result = (|| {
++        eprintln!("PB-LAB authenticating copy");
+         let bundles = checkpoint::inspect_owner_copy(
+             &copy,
+@@ -1745,4 +1753,5 @@
+         )?;
+         // Loading the authenticated controller does not start a check.
++        eprintln!("PB-LAB loading native controller");
+         if let Ok(native) = NativeOwner::load(
+             bundles,
