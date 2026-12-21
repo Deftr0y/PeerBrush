@@ -31,13 +31,65 @@ def wait(label, predicate, seconds=90):
     raise RuntimeError('Timed out waiting for ' + label)
 
 
+def observe_ui(pid, action, text):
+    result = subprocess.run([TEMP / 'lab-ui', str(pid), action, text], timeout=15, stderr=subprocess.DEVNULL)
+    if result.returncode == 3:
+        raise RuntimeError('The hosted Mac does not permit UI event delivery.')
+    return result.returncode == 0
+
+
 def ui(pid, action, text):
-    def observe():
-        result = subprocess.run([TEMP / 'lab-ui', str(pid), action, text], timeout=15, stderr=subprocess.DEVNULL)
-        if result.returncode == 3:
-            raise RuntimeError('The hosted Mac does not permit UI event delivery.')
-        return result.returncode == 0
-    wait('visible editor: ' + action + ' ' + text, observe)
+    wait('visible editor: ' + action + ' ' + text, lambda: observe_ui(pid, action, text))
+
+
+def request_download(pid, downloading):
+    # Once Sparkle accepts the choice, its button disappears. The actual
+    # download can arrive later. Never wait just on the button after a click.
+    def attempt():
+        if downloading.is_set():
+            return True
+        if observe_ui(pid, 'click', 'Download app update'):
+            print('Sent the Download choice to the editor.', flush=True)
+            return downloading.wait(2)
+        return downloading.is_set()
+    wait('native Sparkle enclosure download', attempt)
+
+
+# The extra trace markers exist only in the pinned private starting build.
+LAB_STAGES = {('PB-LAB ' + name).encode(): name for name in (
+    'delegate check', 'delegate selection', 'native abort',
+    'native download', 'prepare requested', 'workspace review',
+    'preserving installation', 'check timed out', 'publishing checkpoint',
+    'contacting updater', 'framework inventory', 'installed configuration',
+    'live signature', 'app signature', 'framework signatures',
+    'metadata recheck', 'verifying app', 'checking storage',
+    'copying app', 'copying settings', 'verifying copy',
+    'comparing contents', 'starting updater', 'authenticating editor',
+    'receiving settings lock', 'authenticating copy', 'loading native controller',
+    'constructing native controller', 'preparing native event loop', 'starting native check',
+    'requesting native feed', 'reviewing download',
+)}
+
+
+def diagnose(process, server, checkpoints, trace):
+    # Print only fixed labels. Never copy arbitrary log lines, paths or OCR.
+    print('Editor running:', process.poll() is None, 'feed requests:', server.feed_count,
+          'enclosure requested:', server.downloading.is_set(), flush=True)
+    for name in ('PeerBrush.app', 'profile', 'capture.json', 'current-profile.json',
+                 'native-start-intent.json', 'native-not-started.json', 'native-aborted.json',
+                 'native-cycle-ended.json', 'final-profile.json', 'sealed-parent-exit.json'):
+        if any(checkpoints.glob('*/' + name)):
+            print('Checkpoint contains', name, flush=True)
+    for line in os.pread(trace.fileno(), 256 * 1024, 0).splitlines():
+        if line in LAB_STAGES:
+            print('Private baseline reached', LAB_STAGES[line], flush=True)
+    if process.poll() is None:
+        for label in ('Prepare app download', 'Verifying this app', 'Checking signed release',
+                      'Download app update', 'Cancel download', 'App update checking could not complete',
+                      'No compatible signed app update', 'App update check cancelled',
+                      'Open last-working app', 'The update is ready'):
+            if observe_ui(process.pid, 'see', label):
+                print('Visible update control or status:', label, flush=True)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -47,6 +99,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         srv = self.server
         if self.path == '/stable/appcast.xml':
+            srv.feed_count += 1
             srv.requested.set()
             srv.feed_gate.wait(16)
             if srv.fail:
@@ -105,7 +158,7 @@ def inspect_pair(version, paths):
     commit = subprocess.check_output(['git', '-C', root, 'rev-parse', 'HEAD'], text=True).strip()
     archive, image, _ = paths
     stage = TEMP / ('mounted-' + version)
-    # The fixture's exact five-file delta includes its plist contract.
+    # The fixture's pinned delta includes its plist contract.
     code = ("from pathlib import Path; import sys; from package_macos_dmg import inspect_final; "
             "v,c,z,d,zh,dh,w,out=sys.argv[1:]; "
             "inspect_final(Path.cwd(),Path(z),Path(d),version=v,commit=c,archive_sha256=zh,image_sha256=dh,"
@@ -151,6 +204,15 @@ def menu_preflight(app=None):
     process = subprocess.Popen([exe], stdout=subprocess.DEVNULL, **options)
     try:
         open_updates(process.pid, home / 'Library/Application Support/PeerBrush/Config/settings-v1', version)
+        if version == '0.30.1':
+            from sparkle_bundle import disk_entries
+            disk_entries(app.parent)
+            requirement = ('=identifier "com.peerbrush.PeerBrush" and anchor apple generic and '
+                           'certificate leaf[subject.OU] = "KU3Q7F9Q84" and '
+                           'certificate leaf[field.1.2.840.113635.100.6.1.13] exists')
+            subprocess.run(['/usr/bin/codesign', '--verify', '--strict', '--test-requirement',
+                            requirement, str(process.pid)], check=True, timeout=30, **options)
+            print('Published app passed the installed framework layout and live signature checks.')
         print('The first-launch choice persisted and the Updates panel displayed the installed version.')
     finally:
         if process.poll() is None:
@@ -189,9 +251,10 @@ def run_case(case, server, starting, final):
     connection = active / 'connection.json'
     processes = []
     extra_editors = set()
+    trace = tempfile.TemporaryFile(dir=tmp)
     def launch(binary=None):
         process = subprocess.Popen([binary or exe, '--open', artwork], env=env, cwd=home,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                   stdout=subprocess.DEVNULL, stderr=trace)
         processes.append(process)
         return process
     def pid_at(path):
@@ -242,6 +305,7 @@ def run_case(case, server, starting, final):
             dirty = dirty_layer(create=True)
         server.current = START if case == 'no-update' else FINAL
         server.fail = case == 'network-error'
+        server.feed_count = 0
         server.requested.clear()
         server.downloading.clear()
         server.feed_gate.set()
@@ -266,13 +330,7 @@ def run_case(case, server, starting, final):
         else:
             ui(before.pid, 'see', 'New app version ' + FINAL)
             ui(before.pid, 'click', 'Prepare app download')
-            # Wait for native selection before sending the user's Download decision.
-            def download():
-                if server.downloading.is_set():
-                    return True
-                ui(before.pid, 'click', 'Download app update')
-                return server.downloading.wait(2)
-            wait('native Sparkle enclosure download', download)
+            request_download(before.pid, server.downloading)
             intent = wait('armed install checkpoint', lambda: next(checkpoints.glob('*/native-start-intent.json'), None))
             if case == 'cancel-download':
                 dirty = dirty_layer(create=True)
@@ -352,7 +410,14 @@ def run_case(case, server, starting, final):
         if dirty is not None and dirty_layer() != dirty:
             raise ValueError('Discovery or cancellation changed an unsaved edit.')
         print('Verified installed scenario: ' + case, flush=True)
+    except Exception:
+        try:
+            diagnose(before, server, checkpoints, trace)
+        except Exception:
+            print('Could not finish the isolated upgrade diagnostics.', flush=True)
+        raise
     finally:
+        trace.close()
         server.feed_gate.set()
         server.download_gate.set()
         for process in processes:
@@ -376,6 +441,7 @@ def main():
         server.image = packages[FINAL][1]
         server.feed_gate, server.download_gate = threading.Event(), threading.Event()
         server.requested, server.downloading = threading.Event(), threading.Event()
+        server.feed_count = 0
         server.current, server.fail = START, False
         server.feed_gate.set()
         server.download_gate.set()

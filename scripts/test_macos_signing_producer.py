@@ -119,6 +119,33 @@ class AppleSigningProducer(unittest.TestCase):
         self.assertLess(self.build.index('name: Require stable exact source'), self.build.index('name: Test and build'))
         self.assertNotIn('secrets.', self.build)
 
+    def test_download_can_start_after_the_editor_button_disappears(self):
+        import check_sparkle_upgrade as lab
+        downloading = mock.Mock()
+        downloading.wait.return_value = False
+        downloading.is_set.side_effect = [False, False, True]
+        with mock.patch.object(lab, 'observe_ui', side_effect=[True, False]) as attempt, \
+                mock.patch.object(lab.time, 'sleep'):
+            lab.request_download(123, downloading)
+        self.assertEqual(attempt.call_args_list, [mock.call(123, 'click', 'Download app update')] * 2)
+        downloading.wait.assert_called_once_with(2)
+
+    def test_private_upgrade_diagnostics_only_print_fixed_markers(self):
+        import check_sparkle_upgrade as lab
+        import prepare_sparkle_baseline as baseline
+        patch = (ROOT / baseline.PATCH).read_bytes()
+        self.assertEqual(digest(patch), baseline.SHA256)
+        self.assertEqual(set(re.findall(rb'eprintln!\("(PB-LAB [a-z ]+)"\)', patch)), set(lab.LAB_STAGES))
+        trace = b'PB-LAB live signature\nother diagnostic\nPB-LAB unlisted marker\n'
+        server = mock.Mock(feed_count=1)
+        server.downloading.is_set.return_value = False
+        with mock.patch.object(os, 'pread', create=True, return_value=trace), mock.patch('builtins.print') as output:
+            lab.diagnose(mock.Mock(), server, self.parent, mock.Mock())
+        self.assertEqual(output.call_args_list, [
+            mock.call('Editor running:', False, 'feed requests:', 1, 'enclosure requested:', False, flush=True),
+            mock.call('Private baseline reached', 'live signature', flush=True),
+        ])
+
     def test_private_upgrade_uses_the_audited_signer_platform_without_credentials(self):
         signer, upgrade = self.sign.split('\n  private-upgrade:\n', 1)
         for job in [self.build, signer, upgrade]:
