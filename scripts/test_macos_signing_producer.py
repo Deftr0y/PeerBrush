@@ -138,7 +138,7 @@ class AppleSigningProducer(unittest.TestCase):
         with mock.patch.object(lab.subprocess, 'run', side_effect=results), \
                 mock.patch.object(lab.time, 'sleep'), mock.patch('builtins.print') as output:
             with self.assertRaisesRegex(RuntimeError, 'dialog process exited'):
-                lab.ui(123, 'click', 'Cancel', child)
+                lab.ui(123, 'recovery', 'Cancel', child)
         output.assert_called_once_with('UI stages observed:', ['app not frontmost', 'window obscured'], flush=True)
 
     def test_private_upgrade_diagnostics_only_print_fixed_markers(self):

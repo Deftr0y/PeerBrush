@@ -37,7 +37,7 @@ UI_STAGES = {
     2: 'window inspection failed', 4: 'no registered app', 5: 'unexpected app identifier',
     6: 'activation pending', 7: 'no app window', 8: 'window capture unavailable',
     9: 'label not recognized', 10: 'label location unavailable', 11: 'window obscured',
-    12: 'app not frontmost', 13: 'event unavailable',
+    12: 'app not frontmost', 13: 'event unavailable', 14: 'recovery choices not confirmed',
 }
 
 
@@ -224,7 +224,7 @@ def check_recovery_dialog(work, options):
     for label, expected in [('Cancel', b'cancel'), ('Open recovery workspace', b'open')]:
         process = subprocess.Popen([executable, '--recovery-dialog'], stdout=subprocess.PIPE, **isolated)
         try:
-            ui(process.pid, 'click', label, process)
+            ui(process.pid, 'recovery', label, process)
             out, _ = process.communicate(timeout=15)
             if process.returncode or out.strip() != expected:
                 raise ValueError('The recovery dialog returned the wrong choice.')
@@ -448,7 +448,7 @@ def run_case(case, server, starting, final):
                         raise ValueError('Interrupted install lost the exact last-working editor.')
                     print('Requesting recovery for', case, flush=True)
                     prompt = launch(preserved if case == 'interrupted-install' else exe)
-                    ui(prompt.pid, 'click', 'Open recovery workspace', prompt)
+                    ui(prompt.pid, 'recovery', 'Open recovery workspace', prompt)
                     state = config / 'update-recovery' / intent.parent.name
                     recovered_pid = wait('verified recovery workspace', lambda:
                                          pid_at(state / 'connection.json') if (state / 'connection.json').is_file() and pixels(state) else None)

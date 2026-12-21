@@ -6,13 +6,14 @@ func run() throws -> Int32 {
     let args = CommandLine.arguments
     guard args.count == 4, let pid = Int32(args[1]),
           let app = NSRunningApplication(processIdentifier: pid) else { return 4 }
+    let recovery = args[2] == "recovery" && ["Cancel", "Open recovery workspace"].contains(args[3])
     let fixture = app.bundleIdentifier == "com.peerbrush.RecoveryDialogTest"
         && ProcessInfo.processInfo.environment["GITHUB_JOB"] == "native"
-        && args[2] == "click" && ["Cancel", "Open recovery workspace"].contains(args[3])
+        && recovery
     guard fixture || app.bundleIdentifier == "com.peerbrush.PeerBrush" else { return 5 }
     if args[2] == "quit" { return app.terminate() ? 0 : 1 }
-    guard ["click", "see"].contains(args[2]) else { return 1 }
-    if args[2] == "click" {
+    guard recovery || ["click", "see"].contains(args[2]) else { return 1 }
+    if recovery || args[2] == "click" {
         guard CGPreflightPostEventAccess() else { return 3 }
         if !app.isActive {
             guard app.activate(options: []) else { return 6 }
@@ -38,6 +39,24 @@ func run() throws -> Int32 {
         let text = VNRecognizeTextRequest()
         text.recognitionLevel = .accurate
         try VNImageRequestHandler(url: url).perform([text])
+        if recovery {
+            // Use AppKit's standard alert shortcuts. Never send a system-wide
+            // key or a mouse event to a potentially covered button.
+            let labels = (text.results ?? []).compactMap { $0.topCandidates(1).first?.string.lowercased() }
+            guard ["update recovery", "open recovery workspace", "cancel"].allSatisfy({ phrase in
+                labels.contains(where: { $0.contains(phrase) })
+            }) else { return 14 }
+            let key: CGKeyCode = args[3] == "Cancel" ? 53 : 36
+            for down in [true, false] {
+                guard ProcessInfo.processInfo.environment["RUNNER_ENVIRONMENT"] == "github-hosted",
+                      !app.isTerminated, app.isActive,
+                      NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return 12 }
+                guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down) else { return 13 }
+                event.flags = []
+                event.postToPid(pid)
+            }
+            return 0
+        }
         for observation in text.results ?? [] {
             guard let best = observation.topCandidates(1).first,
                   let range = best.string.range(of: args[3], options: [.caseInsensitive]) else { continue }
