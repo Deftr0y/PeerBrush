@@ -130,6 +130,44 @@ class AppleSigningProducer(unittest.TestCase):
         self.assertEqual(attempt.call_args_list, [mock.call(123, 'click', 'Download app update')] * 2)
         downloading.wait.assert_called_once_with(2)
 
+    def test_interruption_requires_exact_signed_target_and_unsealed_starting_copy(self):
+        import check_sparkle_upgrade as lab
+        app = self.parent / 'installed/PeerBrush.app'
+        final = self.parent / 'inspected/PeerBrush.app'
+        attempt = self.parent / 'checkpoint'
+        preserved = attempt / 'PeerBrush.app'
+        for root, data in [(app, b'new'), (final, b'new'), (preserved, b'old')]:
+            binary = root / 'Contents/MacOS/peerbrush'
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(data)
+        intent = attempt / 'native-start-intent.json'
+        intent.touch()
+        def check():
+            lab.verify_interrupted_install(app, final, attempt, digest(b'old'))
+        with mock.patch('sign_macos.verify_native') as verify:
+            check()
+            self.assertEqual(verify.call_args_list, [
+                mock.call(app, 'KU3Q7F9Q84', notarized=True), mock.call(preserved, 'KU3Q7F9Q84')])
+            verify.side_effect = ValueError('signature mismatch')
+            with self.assertRaisesRegex(ValueError, 'signature mismatch'):
+                check()
+            verify.side_effect = None
+            for file, data in [(app / 'Contents/MacOS/peerbrush', b'old'),
+                               (preserved / 'Contents/MacOS/peerbrush', b'other')]:
+                original = file.read_bytes()
+                file.write_bytes(data)
+                with self.assertRaises(ValueError):
+                    check()
+                file.write_bytes(original)
+            for extra in [app / 'Contents/extra', attempt / 'sealed-parent-exit.json']:
+                extra.touch()
+                with self.assertRaises(ValueError):
+                    check()
+                extra.unlink()
+            intent.unlink()
+            with self.assertRaises(ValueError):
+                check()
+
     def test_dialog_diagnostics_report_only_fixed_stages_and_stop_on_exit(self):
         import check_sparkle_upgrade as lab
         child = mock.Mock()
