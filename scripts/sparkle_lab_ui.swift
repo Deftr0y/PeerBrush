@@ -3,6 +3,10 @@ import AppKit
 import Vision
 
 func run() throws -> Int32 {
+    // Standalone command-line tools have no application event loop.
+    // Connect AppKit to the window server without becoming active.
+    let driver = NSApplication.shared
+    driver.setActivationPolicy(.prohibited)
     let args = CommandLine.arguments
     guard args.count == 4, let pid = Int32(args[1]),
           let app = NSRunningApplication(processIdentifier: pid) else { return 4 }
@@ -77,8 +81,16 @@ func run() throws -> Int32 {
                   }), front[kCGWindowNumber as String] as? Int == id else { return 11 }
             for kind in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
                 guard !app.isTerminated, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return 12 }
-                if kind != .leftMouseUp && NSWindow.windowNumber(at: screenPoint, belowWindowWithWindowNumber: 0) != id {
-                    return 15
+                if kind != .leftMouseUp {
+                    let hit = NSWindow.windowNumber(at: screenPoint, belowWindowWithWindowNumber: 0)
+                    if hit <= 0 { return 16 }
+                    if hit != id {
+                        guard let other = windows.first(where: { $0[kCGWindowNumber as String] as? Int == hit })
+                        else { return 17 }
+                        if other[kCGWindowOwnerPID as String] as? Int32 == pid { return 18 }
+                        if let level = other[kCGWindowLayer as String] as? Int, level > 0 { return 19 }
+                        return 15
+                    }
                 }
                 guard let event = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point,
                                           mouseButton: .left) else { return 13 }
