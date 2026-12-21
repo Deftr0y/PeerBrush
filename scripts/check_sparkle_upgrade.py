@@ -94,6 +94,11 @@ LAB_STAGES = {('PB-LAB ' + name).encode(): name for name in (
     'constructing native controller', 'preparing native event loop', 'starting native check',
     'requesting native feed', 'reviewing download', 'reviewing recovery',
     'checking preserved app', 'confirming recovery', 'opening separate settings',
+    'checking installed selection', 'accepted installed selection', 'starting editor health check',
+    'received health result', 'archiving verified receipt', 'acknowledging installation',
+    'creating private health directory', 'checking final settings copy', 'preparing editor connection',
+    'launching installed editor', 'waiting for rendered editor', 'checking rendered build',
+    'checking rendered signature', 'confirming clean exit', 'finished health check',
 )}
 
 
@@ -104,7 +109,8 @@ def diagnose(process, server, checkpoints, trace):
     for name in ('PeerBrush.app', 'profile', 'capture.json', 'current-profile.json',
                  'native-parent-exited.json', 'native-owner-exited.json', 'native-installed-not-relaunched.json',
                  'native-start-intent.json', 'native-not-started.json', 'native-aborted.json',
-                 'native-cycle-ended.json', 'final-profile.json', 'sealed-parent-exit.json'):
+                 'native-cycle-ended.json', 'final-profile.json', 'sealed-parent-exit.json',
+                 'installed-editor-verified.json'):
         if any(checkpoints.glob('*/' + name)):
             print('Checkpoint contains', name, flush=True)
     for line in os.pread(trace.fileno(), 256 * 1024, 0).splitlines():
@@ -503,7 +509,9 @@ def run_case(case, server, starting, final):
         try:
             diagnose(processes[-1], server, checkpoints, trace)
             if exe.is_file():
-                print('Installed identity unchanged:', digest(exe) == source_hash, flush=True)
+                actual = digest(exe)
+                print('Installed identity unchanged:', actual == source_hash, flush=True)
+                print('Installed identity matches target:', actual == final_hash, flush=True)
         except Exception:
             print('Could not finish the isolated upgrade diagnostics.', flush=True)
         raise

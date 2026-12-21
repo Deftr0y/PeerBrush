@@ -263,27 +263,107 @@
 +        eprintln!("PB-LAB reviewing download");
          let parent_executable = process_identity::executable(self.parent)?;
          let fresh = self.armed.as_ref().ok_or(FAILED)?.recheck(
-@@ -1674,4 +1679,5 @@
+@@ -1361,4 +1366,5 @@
+         if !self.target_attempted {
+             if let Some(selection) = self.checks.installed_selection() {
++                eprintln!("PB-LAB checking installed selection");
+                 self.target_attempted = true;
+                 let app = self._bundles.application.clone();
+@@ -1391,4 +1397,5 @@
+                         && proof.recheck().is_ok() =>
+                 {
++                    eprintln!("PB-LAB accepted installed selection");
+                     self.verified_target = Some((selection.clone(), proof));
+                     self.target_verification = None;
+@@ -1420,4 +1427,5 @@
+         let armed = self.armed.as_ref().ok_or(FAILED)?;
+         if !self.health_attempted {
++            eprintln!("PB-LAB starting editor health check");
+             self.health_attempted = true;
+             let (send, recv) = mpsc::sync_channel(1);
+@@ -1455,4 +1463,5 @@
+         };
+         self.health = None;
++        eprintln!("PB-LAB received health result");
+         let original = response?;
+         let ack = self
+@@ -1460,5 +1469,7 @@
+             .installed_acknowledgement(selection)
+             .ok_or(FAILED)?;
++        eprintln!("PB-LAB archiving verified receipt");
+         armed.archive_healthy(&self._profile, binding, &original, target)?;
++        eprintln!("PB-LAB acknowledging installation");
+         ack.call(());
+         Ok(true)
+@@ -1674,4 +1685,5 @@
      let deadline = Instant::now() + DEADLINE;
      let parent = u32::try_from(unsafe { libc::getppid() }).map_err(|_| FAILED)?;
 +    eprintln!("PB-LAB authenticating editor");
      let request = accept(&mut socket, parent, deadline, &cancel, |socket, parent| {
          process_identity::authenticate(socket, parent, &configuration.publisher_team_id)
-@@ -1691,4 +1697,5 @@
+@@ -1691,4 +1703,5 @@
          &cancel,
      )?;
 +    eprintln!("PB-LAB receiving settings lock");
      let lock = receive_descriptor(&socket, deadline, &cancel, PROFILE_LOCK_FD)?;
      let sealed_fd: OwnedFd = receive_descriptor(&socket, deadline, &cancel, SEALED_EXIT_FD)?.into();
-@@ -1718,4 +1725,5 @@
+@@ -1718,4 +1731,5 @@
          .map_err(|_| FAILED)?;
      let result = (|| {
 +        eprintln!("PB-LAB authenticating copy");
          let bundles = checkpoint::inspect_owner_copy(
              &copy,
-@@ -1745,4 +1753,5 @@
+@@ -1745,4 +1759,5 @@
          )?;
          // Loading the authenticated controller does not start a check.
 +        eprintln!("PB-LAB loading native controller");
          if let Ok(native) = NativeOwner::load(
              bundles,
+--- a/src/sparkle/macos/health.rs
++++ b/src/sparkle/macos/health.rs
+@@ -18,4 +18,5 @@
+ ) -> Result<checkpoint::HealthProfile, String> {
+     let cancel = Arc::new(AtomicBool::new(false));
++    eprintln!("PB-LAB creating private health directory");
+     let scratch = Scratch::new(cancel.clone())?;
+     let root = &scratch.path;
+@@ -26,5 +27,7 @@
+         .create(&config)
+         .map_err(|_| FAILED)?;
++    eprintln!("PB-LAB checking final settings copy");
+     let original = armed.health_profile(&profile, &binding, &config.join("settings-v1"))?;
++    eprintln!("PB-LAB preparing editor connection");
+     let (mut socket, inherited) = UnixStream::pair().map_err(|_| FAILED)?;
+     no_sigpipe(&socket)?;
+@@ -36,4 +39,5 @@
+     let deadline = Instant::now() + LIMIT;
+     target.recheck()?;
++    eprintln!("PB-LAB launching installed editor");
+     let mut child = Command::new(&exe)
+         .arg(ENTRY)
+@@ -50,5 +54,7 @@
+     let result = (|| {
+         send(&mut socket, &nonce, deadline, &cancel)?;
++        eprintln!("PB-LAB waiting for rendered editor");
+         let (returned, build): (String, String) = receive(&mut socket, deadline, &cancel)?;
++        eprintln!("PB-LAB checking rendered build");
+         let expected: serde_json::Value = serde_json::from_str(&build).map_err(|_| FAILED)?;
+         if returned != nonce
+@@ -60,4 +66,5 @@
+             return Err(FAILED.into());
+         }
++        eprintln!("PB-LAB checking rendered signature");
+         process_identity::authenticate_peer(
+             &socket,
+@@ -68,4 +75,5 @@
+         )?;
+         target.recheck()?;
++        eprintln!("PB-LAB confirming clean exit");
+         send(&mut socket, &nonce, deadline, &cancel)?;
+         loop {
+@@ -80,4 +88,5 @@
+         }
+         target.recheck()?;
++        eprintln!("PB-LAB finished health check");
+         Ok(original)
+     })();
