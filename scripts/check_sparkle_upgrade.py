@@ -281,6 +281,20 @@ def menu_preflight(app=None, *, dialog_only=False):
                 process.wait(timeout=10)
 
 
+def verify_interrupted_install(app, final, attempt, source_hash):
+    from sign_macos import tree_hashes, verify_native
+    if ((attempt / 'sealed-parent-exit.json').exists()
+            or not (attempt / 'native-start-intent.json').is_file()):
+        raise ValueError('Unexpected Quit seal or missing recovery checkpoint after forced exit.')
+    preserved = attempt / 'PeerBrush.app'
+    if digest(preserved / 'Contents/MacOS/peerbrush') != source_hash:
+        raise ValueError('The recovery executable differs from the signed starting version.')
+    if tree_hashes(app.parent) != tree_hashes(final.parent):
+        raise ValueError('The interrupted replacement differs from the inspected signed app.')
+    verify_native(app, 'KU3Q7F9Q84', notarized=True)
+    verify_native(preserved, 'KU3Q7F9Q84')
+
+
 def run_case(case, server, starting, final):
     # Keep every app ancestor within the normal user's protected installation hierarchy.
     home = Path(tempfile.mkdtemp(prefix='PeerBrush-lab-', dir=Path.home()))
@@ -291,7 +305,9 @@ def run_case(case, server, starting, final):
     app = apps / 'PeerBrush.app'
     subprocess.run(['/usr/bin/ditto', starting, app], check=True, timeout=120)
     exe = app / 'Contents/MacOS/peerbrush'
-    source_hash = digest(exe)
+    source_hash = digest(starting / 'Contents/MacOS/peerbrush')
+    if digest(exe) != source_hash:
+        raise ValueError('The installed editor differs from the signed starting version.')
     final_hash = digest(final / 'Contents/MacOS/peerbrush')
     env = dict(PATH='/usr/bin:/bin', HOME=str(home), TMPDIR=str(tmp), LANG='en_US.UTF-8')
     artwork = home / 'private.psd'
@@ -369,7 +385,7 @@ def run_case(case, server, starting, final):
         server.download_gate.set()
         if case == 'cancel-check':
             server.feed_gate.clear()
-        if case == 'cancel-download':
+        if case in ('cancel-download', 'interrupted-before-quit'):
             server.download_gate.clear()
         ui(before.pid, 'click', 'Check app updates')
         wait('real discovery request', server.requested.is_set)
@@ -389,6 +405,10 @@ def run_case(case, server, starting, final):
             ui(before.pid, 'click', 'Prepare app download')
             request_download(before.pid, server.downloading)
             intent = wait('armed install checkpoint', lambda: next(checkpoints.glob('*/native-start-intent.json'), None))
+            if case == 'interrupted-before-quit':
+                if digest(exe) != source_hash:
+                    raise ValueError('The running editor changed during download.')
+                server.download_gate.set()
             if case == 'cancel-download':
                 dirty = dirty_layer(create=True)
                 ui(before.pid, 'click', 'Cancel download')
@@ -399,8 +419,16 @@ def run_case(case, server, starting, final):
             else:
                 ui(before.pid, 'see', 'The update is ready')
                 if case == 'interrupted-before-quit':
+                    if digest(exe) != source_hash or before.poll() is not None:
+                        raise ValueError('The running editor changed before the forced exit.')
                     before.kill()
-                    before.wait(timeout=10)
+                    if before.wait(timeout=10) != -signal.SIGKILL:
+                        raise ValueError('The starting editor did not exit by force.')
+                    # Sparkle installs on target termination at Ready, even without
+                    # an install reply. That must never count as a reviewed Quit.
+                    wait('signed replacement after forced exit', lambda:
+                         exe.is_file() and digest(exe) == final_hash, 240)
+                    verify_interrupted_install(app, final, intent.parent, source_hash)
                 else:
                     if case == 'success':
                         guard = dirty_layer(create=True)
@@ -460,8 +488,11 @@ def run_case(case, server, starting, final):
                     rpc('tool_settings', state, action='set', tool='brush', settings=dict(radius=7.25))
                     if (state / 'tool-settings.json').read_bytes() == saved_bytes or not intent.is_file():
                         raise ValueError('Recovery changes are not isolated from the held profile.')
+                    if case == 'interrupted-before-quit':
+                        verify_interrupted_install(app, final, intent.parent, source_hash)
+        expected_hash = final_hash if case in ('success', 'interrupted-before-quit') else source_hash
         if (artwork.read_bytes() != original or live_settings.read_bytes() != saved_bytes
-                or case not in ('success', 'interrupted-install') and digest(exe) != source_hash):
+                or case != 'interrupted-install' and digest(exe) != expected_hash):
             raise ValueError('Installation, original settings or saved PSD unexpectedly changed.')
         if before.poll() is None and not pixels():
             raise ValueError('The editor lost the open project.')
