@@ -64,19 +64,22 @@ func run() throws -> Int32 {
             guard let match = try best.boundingBox(for: range) else { return 10 }
             let point = CGPoint(x: frame.minX + match.boundingBox.midX * frame.width,
                                 y: frame.minY + (1 - match.boundingBox.midY) * frame.height)
-            // Route the click through the window server so AppKit hit-tests the
-            // active editor window. Never send input over another application.
+            // Quartz uses a top-left origin, AppKit a bottom-left origin.
+            // Check the normal app window and ask AppKit which window would
+            // actually receive the press, including any interactive overlays.
+            let screenPoint = NSPoint(x: point.x, y: CGDisplayBounds(CGMainDisplayID()).maxY - point.y)
             guard ProcessInfo.processInfo.environment["RUNNER_ENVIRONMENT"] == "github-hosted",
                   let front = windows.first(where: { row in
                       guard let rect = row[kCGWindowBounds as String] as? NSDictionary,
                             let frame = CGRect(dictionaryRepresentation: rect as CFDictionary),
-                            let level = row[kCGWindowLayer as String] as? Int else { return false }
-                      // Alerts can sit above the normal window level. Include any
-                      // intervening window when deciding whether the click is safe.
-                      return level >= 0 && frame.contains(point)
+                            row[kCGWindowLayer as String] as? Int == 0 else { return false }
+                      return frame.contains(point)
                   }), front[kCGWindowNumber as String] as? Int == id else { return 11 }
             for kind in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return 12 }
+                guard !app.isTerminated, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return 12 }
+                if kind != .leftMouseUp && NSWindow.windowNumber(at: screenPoint, belowWindowWithWindowNumber: 0) != id {
+                    return 15
+                }
                 guard let event = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point,
                                           mouseButton: .left) else { return 13 }
                 event.post(tap: .cghidEventTap)

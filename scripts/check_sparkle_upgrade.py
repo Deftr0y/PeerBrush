@@ -38,6 +38,7 @@ UI_STAGES = {
     6: 'activation pending', 7: 'no app window', 8: 'window capture unavailable',
     9: 'label not recognized', 10: 'label location unavailable', 11: 'window obscured',
     12: 'app not frontmost', 13: 'event unavailable', 14: 'recovery choices not confirmed',
+    15: 'another window would receive the click',
 }
 
 
