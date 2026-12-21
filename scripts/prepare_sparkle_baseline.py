@@ -13,9 +13,10 @@ from sparkle_upgrade_evidence import BASELINE_VERSION, TARGET_VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
 PATCH = 'scripts/sparkle-baseline.patch'
-SHA256 = '3c283c35fde59f2dc1ee74c3f78da515c161bb93a8fc7527522315ba0bd5e410'
+SHA256 = '7bf0875cd121f977956593d03e192fbd942e7c381ac6d4f648a158e9df0b91d6'
 FILES = {'Cargo.toml', 'Cargo.lock', 'src/sparkle/discovery.rs', 'src/sparkle/macos.rs', 'scripts/package.py',
-         'src/sparkle/macos/installed.rs', 'src/sparkle/macos/checkpoint.rs', 'src/sparkle/macos/coordinator.rs'}
+         'src/sparkle/macos/installed.rs', 'src/sparkle/macos/checkpoint.rs', 'src/sparkle/macos/coordinator.rs',
+         'src/sparkle/macos/health.rs'}
 
 
 def git(root, *args, data=None, env=None):
