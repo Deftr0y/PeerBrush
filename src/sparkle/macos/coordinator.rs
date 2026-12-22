@@ -1485,22 +1485,11 @@ impl NativeOwner {
                     );
                     if let Some(binding) = &self.final_control {
                         if received_sealed_exit(&self.sealed_exit, binding) {
+                            // Sparkle starts installation when the target exits. Sending
+                            // Ready's Install reply here can race that install and ask
+                            // Sparkle to relaunch before the new editor is verified.
+                            // The seal only authorizes our generation-bound health check.
                             self.sealed = armed.record_sealed_exit(&self._profile, binding).is_ok();
-                            if self.sealed {
-                                if let Some(ready) =
-                                    self.checks.sealed_ready(binding.ready_generation)
-                                {
-                                    // The exact parent is dead, its final settings and
-                                    // matching generation are sealed. Never invoke a
-                                    // replacement Ready block or retry this choice.
-                                    self._updater
-                                        .delegate
-                                        .ivars()
-                                        .sealed_generation
-                                        .set(Some(binding.ready_generation));
-                                    ready.call((1_isize,));
-                                }
-                            }
                         }
                     }
                 }
