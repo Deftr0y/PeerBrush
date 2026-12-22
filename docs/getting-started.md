@@ -1,6 +1,6 @@
 # Getting started
 
-Choose your platform on the [official downloads page](https://peerbrush.com/downloads.html). See [package verification](release-packages.md) for checksums, signing status and platform requirements. Version 0.5.0 is in development. Features marked unreleased may be missing from published builds.
+Choose your platform on the [official downloads page](https://peerbrush.com/downloads.html). See [package verification](release-packages.md) for checksums, signing status and platform requirements. Read the [0.5.0 upgrade instructions](release-0.5.0.md) before replacing an older version.
 
 Launch PeerBrush and use **File** to create, open, import, export or save a project.
 

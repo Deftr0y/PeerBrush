@@ -1,5 +1,11 @@
 # Release packages
 
+## PeerBrush 0.5.0
+
+Install [Windows x64 package 2.5.0.0](https://apps.microsoft.com/detail/9PNR6T1Q2ZL9) through Microsoft Store. For Apple silicon Macs, use the signed and notarized DMG. For Ubuntu 24.04 amd64, verify the unsigned DEB against SHA256SUMS before installing it manually. The [release downloads](https://github.com/Deftr0y/PeerBrush/releases/tag/v0.5.0) include the corresponding source. See the [upgrade instructions](release-0.5.0.md) for PeerBrush 0.30.1 on Mac.
+
+## Earlier prereleases
+
 The [published PeerBrush 0.25 prerelease](https://github.com/Deftr0y/PeerBrush/releases/tag/v0.25) uses application version **0.25.0**, with a separate Windows launcher workspace named `PeerBrush-0.25.0`. Its distribution retains the unsigned package policy. Actual published assets, checksums and verification results are listed on [GitHub Releases](https://github.com/Deftr0y/PeerBrush/releases); see [0.25 changes and limits](release-0.25.md).
 
 The [published PeerBrush 0.2 prerelease](https://github.com/Deftr0y/PeerBrush/releases/tag/v0.2) uses application version **0.2.0**. Its Windows x64, Linux x64 and macOS arm64 packages are unsigned; native publisher signing, notarization and archive signatures are deferred. Public archive checksums are included in the release. Release candidates in Actions are not published downloads.

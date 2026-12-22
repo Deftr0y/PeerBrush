@@ -23,7 +23,9 @@ Paint on one layer while a connected agent works on another. You can see the age
 
 ## Run PeerBrush
 
-Get an experimental build for Windows, macOS or Linux from [official downloads](https://peerbrush.com/downloads.html). See [published releases](https://github.com/Deftr0y/PeerBrush/releases/latest) for notes, source and checksums. **Version 0.5.0 is unreleased.** The [0.5 checklist](BACKLOG.md#05-owner-checklist) tracks verification by source revision.
+**[PeerBrush 0.5.0](https://github.com/Deftr0y/PeerBrush/releases/tag/v0.5.0)** is available for [Windows x64](https://apps.microsoft.com/detail/9PNR6T1Q2ZL9) and [Apple silicon Macs and Ubuntu 24.04 amd64](https://peerbrush.com/downloads.html). See the [release notes](docs/release-0.5.0.md) for changes and upgrade instructions.
+
+**Upgrading from 0.30.1 on Mac?** Download the signed disk image and drag PeerBrush into Applications to replace your previous copy. The old updater cannot detect the new version numbering.
 
 Start with **File → New canvas** or open an existing image. Middle-drag to pan, scroll to zoom and press **F** to frame the canvas. **W**, **E** and **R** select Move, Rotate and Scale. **Q** hides the gizmo. See [getting started](docs/getting-started.md) for shortcuts and project setup.
 

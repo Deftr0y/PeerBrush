@@ -13,7 +13,7 @@ already in `main`: the tip is an ancestor of `main`, or merging it into `main`
 leaves the tree unchanged. Protected branches need their ruleset changed first,
 which requires separate authorization.
 
-See the [0.5.0 draft release notes](release-0.5.0.md) for the current source changes. Production preparation selects `docs/release-<Cargo version>.md` from the reviewed source and checks its independently supplied SHA-256.
+See the [0.5.0 release notes](release-0.5.0.md) for the published changes. Production preparation selects `docs/release-<Cargo version>.md` from the reviewed source and checks its independently supplied SHA-256.
 
 The development path is **version branch → main**. Do not create routine feature
 PRs or run push/feature-to-version CI. A version-to-`main` promotion is a release
