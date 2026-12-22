@@ -222,22 +222,6 @@ impl State {
     pub(super) fn final_control_current(&self, generation: u64) -> bool {
         self.prepared_generation.get() == Some(generation) && self.held_is_current(generation)
     }
-    pub(super) fn sealed_ready(&self, generation: u64) -> Option<RcBlock<dyn Fn(isize)>> {
-        if !self.final_control_current(generation) {
-            return None;
-        }
-        self.held_ready
-            .borrow()
-            .as_ref()
-            .map(|held| held._reply.clone())
-    }
-    pub(super) fn matches_ready_item(&self, item: &AnyObject) -> bool {
-        self.held_ready
-            .borrow()
-            .as_ref()
-            .and_then(|held| held._item.as_ref())
-            .is_some_and(|held| Retained::as_ptr(held) == item as *const AnyObject)
-    }
     fn retain_native_lifecycle(&self, handler: &Block<dyn Fn()>) -> Option<OwnedNativeCallback> {
         // Native progress invalidates preparation; it never proves completion or
         // cancellation. No RefCell borrow spans copy/retain or release reentry.
@@ -334,7 +318,7 @@ impl State {
     pub(super) fn installed_selection(&self) -> Option<InstalledSelection> {
         if !matches!(
             self.native_outcome(),
-            super::coordinator::NativeOutcome::Installed { .. }
+            super::coordinator::NativeOutcome::Installed { relaunched: false }
         ) || self.view().cancelled
         {
             return None;
@@ -346,7 +330,7 @@ impl State {
         if signed != 1
             || !matches!(
                 self.native_outcome(),
-                super::coordinator::NativeOutcome::Installed { .. }
+                super::coordinator::NativeOutcome::Installed { relaunched: false }
             )
             || self.item.borrow().as_ref().map(Retained::as_ptr) != Some(Retained::as_ptr(&item))
         {
@@ -905,7 +889,7 @@ pub(super) fn assert_guarded(marker: MainThreadMarker) {
 pub(super) fn assert_owned_final_control(marker: MainThreadMarker, updater: &AnyObject) {
     let calls = Rc::new(Cell::new(0));
     for change in [
-        "none", "cancel", "fail", "finish", "reissue", "updater", "item",
+        "none", "cancel", "fail", "finish", "reissue", "updater", "item", "exit",
     ] {
         let state = Rc::new(State::default());
         state.begin_in_owner(updater).unwrap();
@@ -921,6 +905,28 @@ pub(super) fn assert_owned_final_control(marker: MainThreadMarker, updater: &Any
         state.prepare_final_control(1).unwrap();
         assert!(state.final_control_current(1));
         match change {
+            "exit" => {
+                // The copied owner observes target exit without replying to Ready.
+                state.quarantine();
+                let count = calls.clone();
+                let handler = RcBlock::new(move || count.set(count.get() + 1));
+                unsafe {
+                    let _: () = msg_send![&*driver, showInstallingUpdateWithApplicationTerminated: Bool::YES, retryTerminatingApplication: &*handler];
+                    let _: () = msg_send![&*driver, showUpdateInstalledAndRelaunched: Bool::NO, acknowledgement: &*handler];
+                }
+                assert_eq!(state.held_generation(), Some(1));
+                assert_eq!(
+                    state.native_outcome(),
+                    super::coordinator::NativeOutcome::Installed { relaunched: false }
+                );
+                assert!(!state.view().cancelled);
+                state.failed();
+                assert_eq!(
+                    state.native_outcome(),
+                    super::coordinator::NativeOutcome::Aborted
+                );
+                assert!(state.installed_selection().is_none());
+            }
             "cancel" => state.cancel(),
             "fail" => state.failed(),
             "finish" => state.finished(),

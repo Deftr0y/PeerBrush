@@ -259,19 +259,10 @@ struct DelegateState {
     revision: Cell<u64>,
     invalidated: Cell<bool>,
     termination_inhibited: Cell<bool>,
-    sealed_generation: Cell<Option<u64>>,
     message: Cell<Option<&'static str>>,
 }
 
 impl DelegateState {
-    fn permits_sealed_install(&self, updater: &AnyObject) -> bool {
-        self.checks.owns(updater)
-            && !self.checks.view().cancelled
-            && self
-                .sealed_generation
-                .get()
-                .is_some_and(|g| self.checks.held_generation() == Some(g))
-    }
     fn changed(&self) {
         if let Some(revision) = self.revision.get().checked_add(1) {
             self.revision.set(revision);
@@ -415,7 +406,6 @@ define_class!(
 
         #[unsafe(method(updater:shouldPostponeRelaunchForUpdate:untilInvokingBlock:))]
         fn postpone_relaunch(&self, updater: &AnyObject, item: &AnyObject, block: &Block<dyn Fn()>) -> Bool {
-            if self.ivars().permits_sealed_install(updater) && self.ivars().checks.matches_ready_item(item) { return Bool::NO; }
             self.ivars().postpone(updater, item, ContinuationKind::Relaunch, block);
             Bool::YES
         }
@@ -469,7 +459,7 @@ define_class!(
         }
 
         #[unsafe(method(updaterShouldRelaunchApplication:))]
-        fn may_relaunch(&self, updater: &AnyObject) -> Bool { Bool::new(self.ivars().permits_sealed_install(updater)) }
+        fn may_relaunch(&self, _updater: &AnyObject) -> Bool { Bool::NO }
 
         #[unsafe(method(updaterShouldPromptForPermissionToCheckForUpdates:))]
         fn may_prompt(&self, _updater: &AnyObject) -> Bool { Bool::NO }
@@ -1062,7 +1052,6 @@ fn construct_with_bundles(
         revision: Cell::new(0),
         invalidated: Cell::new(false),
         termination_inhibited: Cell::new(false),
-        sealed_generation: Cell::new(None),
         message: Cell::new(None),
     });
     let delegate: Retained<PreparationDelegate> = unsafe { msg_send![super(delegate), init] };
