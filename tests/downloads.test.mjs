@@ -118,7 +118,10 @@ test('all three pages retain functional Windows links without JavaScript or feed
     assert.ok(html.includes(`href="${storeUrl}"`), page);
     assert.ok(html.includes(`data-download-platform="windows" href="${storeUrl}"`), page);
     assert.ok(html.includes('Version ' + feed.windowsStore.version), page);
-    assert.ok(html.includes('Windows 0.26 update pending'), page);
+    const current = feed.history.find(entry => entry.version === 'v' + feed.windowsStore.version);
+    assert.ok(current?.storePackageVersion, page);
+    assert.ok(html.includes('Package ' + current.storePackageVersion), page);
+    assert.equal(html.includes('Windows 0.26 update pending'), false, page);
     assert.equal(html.includes('disabled'), false, page);
     assert.equal(html.includes('from the same tested source'), false, page);
     const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]));

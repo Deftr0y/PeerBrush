@@ -1,4 +1,4 @@
-import { releaseHistory, latestRelease, safeDownloadUrl, safeAvailableDownload } from './platform.js?release=v0.30.1&downloads=5';
+import { releaseHistory, latestRelease, safeDownloadUrl, safeAvailableDownload } from './platform.js?release=v0.5.0&layout=42972213792163';
 
 function historyDownloadLink(platform) {
   const link = document.createElement('a');

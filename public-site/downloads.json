@@ -1,32 +1,95 @@
 {
-  "version": "v0.30.1",
-  "label": "PeerBrush 0.30.1 · Stable",
-  "commit": "2ea41951a19abf32d080498bbe7d9d85e20fced3",
-  "releaseUrl": "https://github.com/Deftr0y/PeerBrush/releases/tag/v0.30.1",
+  "version": "v0.5.0",
+  "label": "PeerBrush 0.5.0 · Stable",
+  "commit": "6db1d7989df58de37fe59ca4b815798f65023038",
+  "releaseUrl": "https://github.com/Deftr0y/PeerBrush/releases/tag/v0.5.0",
   "platforms": [
     {
       "id": "linux",
       "name": "Linux",
       "architecture": "x64",
-      "url": "https://github.com/Deftr0y/PeerBrush/releases/download/v0.30.1/peerbrush_0.30.1-1_amd64.deb",
-      "bytes": 31605692,
-      "sha256": "73a578ee7fe85a8b66913a0b743e5a46ccb687d9be8e809325a855f6caac8bdb",
-      "description": "amd64 · Ubuntu 24.04 DEB · Manual updates",
+      "url": "https://github.com/Deftr0y/PeerBrush/releases/download/v0.5.0/peerbrush_0.5.0-1_amd64.deb",
+      "bytes": 36293080,
+      "sha256": "1eeea7eeb050ccc9f506f859aabac7997070e479fcab67727a84827b61f60a99",
+      "description": "amd64 · Ubuntu 24.04 DEB · Unsigned · Manual updates",
       "nativeSigning": "unsigned"
     },
     {
       "id": "macos",
       "name": "macOS",
       "architecture": "arm64",
-      "url": "https://github.com/Deftr0y/PeerBrush/releases/download/v0.30.1/PeerBrush-0.30.1-macOS-arm64-apple-signed-r1-dmg-signed-r1.dmg",
-      "bytes": 66042942,
-      "sha256": "3eb1155c30b46ca5a64e4b2f40d58e73bf022167865a33911ff0e9322d05c24c",
+      "url": "https://github.com/Deftr0y/PeerBrush/releases/download/v0.5.0/PeerBrush-0.5.0-macOS-arm64-apple-signed-r9-dmg-signed-r9.dmg",
+      "bytes": 74707111,
+      "sha256": "b30b3851e07bfd4531d4d4484ea573d38c7a9eeedbc8aaee343926c8ae8ac049",
       "description": "Apple silicon · arm64 · Signed and notarized DMG",
       "nativeSigning": "developer-id-notarized"
     }
   ],
+  "sourceUrl": "https://github.com/Deftr0y/PeerBrush/releases/download/v0.5.0/PeerBrush-0.5.0-source.zip",
+  "checksumsUrl": "https://github.com/Deftr0y/PeerBrush/releases/download/v0.5.0/SHA256SUMS",
+  "caution": "Back up your projects. Save native-storage projects to PSD or PSB before closing on Mac or Linux because automatic recovery is unavailable for them. Upgrading from 0.30.1 on Mac requires the signed DMG. Unsupported Photoshop structures stay read-only.",
+  "releaseInventorySha256": "12736f5075c3473428a81ea9a6f7270e8b483ca563934c928134f8524f194187",
   "schema": 2,
   "history": [
+    {
+      "version": "v0.5.0",
+      "label": "PeerBrush 0.5.0 · Stable",
+      "kind": "stable",
+      "publishedAt": "2026-12-22T16:32:31Z",
+      "commit": "6db1d7989df58de37fe59ca4b815798f65023038",
+      "releaseUrl": "https://github.com/Deftr0y/PeerBrush/releases/tag/v0.5.0",
+      "platforms": [
+        {
+          "id": "linux",
+          "name": "Linux",
+          "architecture": "x64",
+          "url": "https://github.com/Deftr0y/PeerBrush/releases/download/v0.5.0/peerbrush_0.5.0-1_amd64.deb",
+          "bytes": 36293080,
+          "sha256": "1eeea7eeb050ccc9f506f859aabac7997070e479fcab67727a84827b61f60a99",
+          "description": "amd64 · Ubuntu 24.04 DEB · Unsigned · Manual updates",
+          "nativeSigning": "unsigned"
+        },
+        {
+          "id": "macos",
+          "name": "macOS",
+          "architecture": "arm64",
+          "url": "https://github.com/Deftr0y/PeerBrush/releases/download/v0.5.0/PeerBrush-0.5.0-macOS-arm64-apple-signed-r9-dmg-signed-r9.dmg",
+          "bytes": 74707111,
+          "sha256": "b30b3851e07bfd4531d4d4484ea573d38c7a9eeedbc8aaee343926c8ae8ac049",
+          "description": "Apple silicon · arm64 · Signed and notarized DMG",
+          "nativeSigning": "developer-id-notarized"
+        }
+      ],
+      "sourceUrl": "https://github.com/Deftr0y/PeerBrush/releases/download/v0.5.0/PeerBrush-0.5.0-source.zip",
+      "checksumsUrl": "https://github.com/Deftr0y/PeerBrush/releases/download/v0.5.0/SHA256SUMS",
+      "caution": "Back up your projects. Save native-storage projects to PSD or PSB before closing on Mac or Linux because automatic recovery is unavailable for them. Upgrading from 0.30.1 on Mac requires the signed DMG. Unsupported Photoshop structures stay read-only.",
+      "notes": [
+        "PeerBrush 0.5.0 follows 0.30.1. On Apple silicon, drag PeerBrush from the signed disk image into Applications to replace 0.30.1. On Ubuntu 24.04 amd64, verify the unsigned DEB against SHA256SUMS and install it manually. Minimal Linux installations may need additional fonts to display Chinese filenames.",
+        "On macOS, checking for updates gets a separate timeout after local verification. If an upgrade is interrupted, you can reopen the last working version in a separate recovery workspace.",
+        "On Linux and macOS, projects using native storage still require manual saves. Save to a PSD or PSB before closing. Automatic recovery for these projects is unavailable on both platforms.",
+        "Save offers a new editable PSD or PSB destination when previous-save storage is full. The original file and backups remain intact.",
+        "Legacy large projects can use compressed Photoshop channels in their recovery checkpoints. Recovery retains native depth, editable layers and masks, and the current merged composite.",
+        "Drop images on an existing project tab to import them there. A close request waits for a busy operation to settle before offering the normal unsaved-work choices.",
+        "Layer controls follow the selected row immediately. Creation controls are disabled while the project is busy or read-only.",
+        "Adjustment layers have a dedicated stack icon and a consistent default name. Existing names and names supplied when creating a layer are preserved.",
+        "Right-click a layer or folder and choose Color for presets or a custom RGB color. The custom picker previews the accent on the layer row and applies it with one undo step. Cyan and custom colors are preserved in PeerBrush editable sources.",
+        "Duplicating several layers and folders keeps each copy directly above its original, including when the selection spans folders or contains clipped layers. Ctrl/Cmd+J also works after a canvas click when several layers remain selected and no pixel selection or mask is active.",
+        "Shift-clicking layer names selects rows without letting label text replace the copied layers. Inline rename still supports text selection.",
+        "Copy followed by Paste during a selection edit waits for the selected pixels to be copied and confirms that the clipboard still contains that copy.",
+        "Folder icons show rendered contents. New paint layers go inside a selected folder or immediately above the selected layer in its current folder. Hidden layer rows are darker.",
+        "Arrow keys nudge by one document pixel in Move. Rotate and Scale use fine increments, and Free Transform shows the draft before applying it.",
+        "New Stroke effects start inside the layer boundary. Existing Stroke settings are retained.",
+        "Live edits default to full resolution. Reduced previews are opt-in and leave the saved image at its original resolution.",
+        "The top bar indicates active AI work. Reservations can be scoped to the layers or regions needed for the task.",
+        "Opening a thumbnail while editing could interrupt Undo or Save with a busy message. Foreground operations now wait briefly for file inventory access and recheck ownership before proceeding.",
+        "Filtered and regional previews refresh when Photoshop Fill, Blend If or channel exclusions change during a draft.",
+        "PNG export checks for cancellation while preparing masks, effects and filters.",
+        "The protection report identifies unsupported document-level Photoshop settings. Protected documents show the saved composite at its original precision.",
+        "Layer thumbnails reuse the source metadata already available in the layer stack. Edits that retain the same display profile also reuse its digest."
+      ],
+      "storePackageVersion": "2.5.0.0",
+      "releaseInventorySha256": "12736f5075c3473428a81ea9a6f7270e8b483ca563934c928134f8524f194187"
+    },
     {
       "version": "v0.30.1",
       "label": "PeerBrush 0.30.1 · Stable",
@@ -367,16 +430,13 @@
       "caution": "Historical checkpoint. Rebuilt packages remain unsigned; Windows/macOS may show security warnings. Manual desktop verification of the rebuilt executables remains pending."
     }
   ],
-  "caution": "PeerBrush 0.30.1 is available for Apple silicon Macs, Ubuntu 24.04 amd64, and Windows x64. The Microsoft Store offers Windows package 1.30.1.0. Unsupported Photoshop structures remain read-only.",
-  "sourceUrl": "https://github.com/Deftr0y/PeerBrush/releases/download/v0.30.1/PeerBrush-0.30.1-source.zip",
-  "checksumsUrl": "https://github.com/Deftr0y/PeerBrush/releases/download/v0.30.1/SHA256SUMS",
   "windowsStore": {
     "id": "windows",
     "name": "Windows",
     "architecture": "x64",
     "channel": "microsoft-store",
-    "version": "0.30.1",
+    "version": "0.5.0",
     "url": "https://apps.microsoft.com/detail/9PNR6T1Q2ZL9",
-    "description": "x64 · Microsoft Store · Package 1.30.1.0"
+    "description": "x64 · Microsoft Store · Package 2.5.0.0"
   }
 }
