@@ -1,6 +1,6 @@
 # Development
 
-Start with the [development guide](development-guide.md) for branch naming, pull requests, build setup, acceptance checks and release promotion. This page records implementation details and verification history. See the [0.5 checklist](../BACKLOG.md#05-owner-checklist) for unreleased work.
+Start with the [development guide](development-guide.md) for branch naming, pull requests, build setup, acceptance checks and release promotion. This page records implementation details and verification history. See the [0.5 checklist](../BACKLOG.md#05-owner-checklist) for release evidence and remaining work.
 
 ## Selection and mask refinement (PB-063)
 

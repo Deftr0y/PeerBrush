@@ -14,6 +14,8 @@ The [0.5 owner intake](https://github.com/Deftr0y/PeerBrush/blob/15da63fe42a821e
 
 ## 0.5 owner checklist
 
+**Shipped December 22, 2026.** [PeerBrush 0.5.0](https://github.com/Deftr0y/PeerBrush/releases/tag/v0.5.0) ships from [6db1d798](https://github.com/Deftr0y/PeerBrush/commit/6db1d7989df58de37fe59ca4b815798f65023038). [Official downloads](https://peerbrush.com/downloads.html) include Windows x64 through Microsoft Store (2.5.0.0), a signed and notarized Apple silicon DMG and an Ubuntu 24.04 amd64 DEB. The [site verification](https://github.com/Deftr0y/PeerBrush/actions/runs/51111385429) passed. The candidate notes below record earlier verification stages.
+
 | Intake | Check | Canonical item |
 | --- | --- | --- |
 | 01 | Autosave at the 256 MiB channel limit | [PB-080](#pb-080), recovery |
