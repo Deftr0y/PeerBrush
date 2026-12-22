@@ -1,10 +1,10 @@
 # PeerBrush 0.5.0
 
-Unreleased. These notes describe source changes on `version/0.5`. Candidate verification is tracked in the [0.5 checklist](https://github.com/Deftr0y/PeerBrush/blob/version/0.5/BACKLOG.md#05-owner-checklist).
+Published December 22, 2026. Get [Windows package 2.5.0.0](https://apps.microsoft.com/detail/9PNR6T1Q2ZL9) from Microsoft Store. The [GitHub release](https://github.com/Deftr0y/PeerBrush/releases/tag/v0.5.0) includes the signed and notarized Apple silicon DMG, the unsigned Ubuntu 24.04 amd64 DEB, source and SHA-256 checksums.
 
 ## Upgrading from 0.30.1
 
-Version 0.5 follows the 0.30 line. On macOS, the 0.30.1 updater cannot recognize the new numbering. Once 0.5.0 is published, download the signed DMG from [official downloads](https://peerbrush.com/downloads.html) and replace PeerBrush in Applications. Keep a backup of important projects before upgrading.
+Version 0.5 follows the 0.30 line. On macOS, the 0.30.1 updater cannot recognize the new numbering. Download the signed DMG from [official downloads](https://peerbrush.com/downloads.html) and replace PeerBrush in Applications. Keep a backup of important projects before upgrading.
 
 On macOS, the native update check gets its own 30-second window after local verification. Preparing the recovery copy and checking signatures could previously leave too little time to request the update. Once an update is ready, the Sparkle updater can install it even if the editor quits unexpectedly. On normal Quit, PeerBrush lets that installation finish and checks the new editor before reopening your workspace. If an update is interrupted, PeerBrush shows the recovery choice in its own dialog. Opening the last working version keeps recovery settings separate.
 
